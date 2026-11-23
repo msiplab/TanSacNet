@@ -25,7 +25,9 @@ classdef salsunLocalStateExtraction2dLayer < nnet.layer.Layer
     properties
         NumberOfNeighborBlocks % [nv nh], both odd
         Channels               % row vector of channel indices to gather
-        Padding                % 'circular' or 'zero'
+        % 'circular' or 'zero' (the default also for layers saved before
+        % this property existed)
+        Padding = 'circular'
     end
 
     methods

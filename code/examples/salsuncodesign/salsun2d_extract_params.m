@@ -199,7 +199,7 @@ est.Channels = double(ext.Channels(:));
 est.Neighbor = double(ext.NumberOfNeighborBlocks);
 % neighbor blocks beyond the boundary: 'circular' or 'zero'
 est.Padding = 'circular';
-if isprop(ext,'Padding')
+if isprop(ext,'Padding') && ~isempty(ext.Padding)
     est.Padding = char(ext.Padding);
 end
 est.Epsilon = single(std_.Epsilon);
