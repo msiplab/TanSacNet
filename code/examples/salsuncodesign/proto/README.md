@@ -229,5 +229,23 @@ W0.5 with the earlier teacher and 0.89 with an R4 W0.5 teacher; with the
 latter the MSE of the card output for the test frames is 3.67e-6 (0.9999
 times that of the fixed-point model), with the same build.
 
+The kernel now has one task for a stage of the analysis and of the
+synthesis (`stage`: the same rotation units for both, all rotations from A
+to B after the atom extension from B to A; in the synthesis the estimator
+idles and the angle words come from qmem), the angle words collected by a
+task of their own (`collectAngles`), and the read requests of the DCT
+issued in its pixel loop. Separate tasks for the analysis and the
+synthesis (with eight columns at a time, or more residual blocks) did not
+route with three units (LUT: about 160 k per unit). With the build of R3
+W1/3 (`build_fhd3_sh.sh`, the options of `build_fhd3_w033.sh`) the three
+units run at 300 MHz with 124 k LUT, 166 k registers, 1342 DSP, 230 BRAM
+and 265 URAM per unit; the output is that of the earlier kernel (MSE of
+the test frames 3.67e-6 with the R3 W1/3 network of 1600 epochs), in
+0.054 s per frame (card and transfers; 0.059 s with the earlier kernel,
+measured alike), with 59.8 W of board power under load (60.4 W): 4.9 J per
+frame instead of 5.2 J (with the overhead of MATLAB). `build_fhd3_r5w033.sh`
+and `build_fhd3_r5w033_u.sh` (R5 W1/3, weights in BRAM with `-DEST_W_BRAM`
+or in URAM) are the builds that did not route with the earlier kernel.
+
 `tb_band_fhd.cpp` and `tb_band_split.cpp` are not yet updated to these
 estimators.

@@ -140,8 +140,8 @@ void requestColumn(hls::burst_maxi<float> &src, int c, int row0)
 
 // Block DCT of the band: src (column-major frame) -> Y. Rows of the band
 // with halo wrap around the frame (circular boundary). The runs of the
-// next column are requested before the pixels of a column are read, so
-// that the latency of the bursts overlaps (one run at a time cost about
+// next column are requested while the first pixels of a column are read,
+// so that the latency of the bursts overlaps (one run at a time cost about
 // 200 cycles each), and the pixels of a column are read while the blocks
 // of the previous one are transformed (two buffers)
 static_assert(MX * MY == NDEC, "a column of pixels takes as many cycles as its coefficients");
@@ -158,11 +158,13 @@ void blockDct(hls::burst_maxi<float> src, const float prm[NPRM], int r0, blk_t Y
 #pragma HLS ARRAY_PARTITION variable = px type = complete dim = 1
 #pragma HLS ARRAY_PARTITION variable = px type = complete dim = 2
     const int row0 = wrap(r0 - HALO, NROWS) * MY;
+    // the runs of a pixel column: to the bottom of the frame, then from the top
+    const int n1 = (SZY - row0 < SUBROWS * MY) ? SZY - row0 : SUBROWS * MY, n2 = SUBROWS * MY - n1;
     requestColumn(src, 0, row0);
 columns:
     for (int c = 0; c <= NCOLS; c++) {
-        if (c + 1 < NCOLS) requestColumn(src, c + 1, row0);
         const int wb = c & 1;
+        const int next0 = (c + 1) * MX * SZY;  // the first pixel column of the next block column
         int ih = 0, i = 0;                     // the pixel read: column ih, row i of the band
         int r = 0, k = 0;                      // the coefficient: k of block row r (column c - 1)
         float yv[NDEC];
@@ -172,6 +174,15 @@ columns:
 #pragma HLS PIPELINE II = 1
 #pragma HLS DEPENDENCE variable = px inter false
 #pragma HLS DEPENDENCE variable = px intra false
+            // the runs of the next column, one request per cycle in the first cycles
+            if (c + 1 < NCOLS && t < 2 * MX) {
+                const int base = next0 + (t / 2) * SZY;
+                if (t % 2 == 0) {
+                    src.read_request(base + row0, n1);
+                } else if (n2 > 0) {
+                    src.read_request(base, n2);
+                }
+            }
             if (c < NCOLS) px[wb][i % MY + ih * MY][i / MY] = src.read();
             if (c > 0) {
                 float acc = 0.0f;
@@ -254,7 +265,7 @@ void blockIdct(const blk_t Y[NBLK], const float prm[NPRM], int r0, float *dst)
 //---------------------------------------------------------------------------
 // Atom extension: the difference (target 1) or sum (target 2) half of each
 // block taken from the block shifted by [sv sh] (circular in the band rows
-// and the frame columns)
+// and the frame columns); target 0 copies the blocks
 void atomExtension(const blk_t Yin[NBLK], blk_t Yout[NBLK], int sv, int sh, int target)
 {
 columns:
@@ -279,7 +290,7 @@ columns:
                 o.v[j] = 0.5f * (ys + yd);
                 o.v[PS + j] = 0.5f * (ys - yd);
             }
-            Yout[c * SUBROWS + r] = o;
+            Yout[c * SUBROWS + r] = (target == 0) ? y : o;
         }
     }
 }
@@ -303,8 +314,16 @@ sig_t toState(float v)
     f.range(17, 0) = t.range(17, 0);
     return f;
 }
-void gather(const blk_t Y[NBLK], int s, hls::stream<row_t> &features, hls::stream<blk_t> &blocks)
+void gather(const blk_t Y[NBLK], int s, bool synth, hls::stream<row_t> &features, hls::stream<blk_t> &blocks)
 {
+    if (synth) {            // the synthesis takes the blocks only (no estimator)
+    all_blocks:
+        for (int i = 0; i < NBLK; i++) {
+#pragma HLS PIPELINE II = 1
+            blocks.write(Y[i]);
+        }
+        return;
+    }
     const int ch0 = CH0[s], nCh = NCH[s];
     blk_t nb[NB], nx[NB];   // the blocks of a neighbor, and of the next
 #pragma HLS ARRAY_PARTITION variable = nb type = complete
@@ -417,24 +436,98 @@ rotations:
     }
 }
 
-// Rotations of the blocks of the band by the angles of stage s (rotateTile,
-// NLANE columns at a time). Then the sign flips (mus), and in the last
-// stage the coefficient mask (the outputs but channel PS are zero as the
-// mask would make them). Writes the angles to qmem for the synthesis.
-void rotate(hls::stream<arow_t> &angles, hls::stream<blk_t> &blocks, const float prm[NPRM], int s,
-            blk_t Y[NBLK], qword_t qmem[NQMEM])
+// The angles of stage s from the estimator, one row of the NB blocks of a
+// group per cycle, put together NQR rows to a word: the words of a group
+// (in the order of qmem) go to qmem for the synthesis and to the rotation.
+// In the synthesis the words of the stage are read from qmem
+void collectAngles(hls::stream<arow_t> &angles, const float prm[NPRM], int s, bool synth,
+                   qword_t qmem[NQMEM], hls::stream<qword_t> &qwords)
 {
+    if (synth) {
+        const int base = qgAddr(s, 0), n = NCOLS * NG * qgWords(s);
+    stored_angles:
+        for (int i = 0; i < n; i++) {
+#pragma HLS PIPELINE II = 1
+#pragma HLS LOOP_TRIPCOUNT max = NCOLS * NG * 2 * NQ5
+            qwords.write(qmem[base + i]);
+        }
+        return;
+    }
     const int nA = NAK[s];
-    bool negW[PS], negU[PA], drop[NDEC];
-#pragma HLS ARRAY_PARTITION variable = negW type = complete
-#pragma HLS ARRAY_PARTITION variable = negU type = complete
+    qctr_t ctr[2][NROT];
+    loadCenters(prm, s, ctr[0], ctr[1]);
+    const int nw = qgWords(s), w0 = (s == 0) ? 0 : NQ5;
+    qword_t qg[2 * NQ5];                  // the words of a group (W, then U)
+groups:
+    for (int grp = 0; grp < NCOLS * NG; grp++) {
+        // The rows go in at the top of a word and down one place per
+        // row, so that a word is complete after its last place (the
+        // leading zero angles of W: the first word, the first places
+        // of the second, as acc starts from zero)
+        qg[0] = 0;
+        ap_uint<NQB * NB * NQR> acc = 0;
+        bool toW = (s == 0);
+        int i = toW ? (NZ0 + NQPAD) % NQR : NQPAD, w = toW ? (NZ0 + NQPAD) / NQR : 0;
+    read_angles:
+        for (int a = 0; a < nA; a++) {
+#pragma HLS PIPELINE II = 1
+#pragma HLS LOOP_TRIPCOUNT max = 49
+            const arow_t z = angles.read();
+            const int k = w * NQR + i - NQPAD;
+            const qctr_t ck = ctr[toW ? 0 : 1][k];
+            ap_uint<NQB * NB> row;
+            for (int b = 0; b < NB; b++) row.range(NQB * b + NQB - 1, NQB * b) = encodeAngle(toAngle(z.v[b]), ck);
+            acc = (acc >> (NQB * NB)) | (ap_uint<NQB * NB * NQR>(row) << (NQB * NB * (NQR - 1)));
+            if (i == NQR - 1) {
+                qg[(toW ? 0 : NQ5) + w] = acc;
+                acc = 0;
+            }
+            if (i == NQR - 1 && toW && w == NQ5 - 1) {   // W done: U from its first angle
+                toW = false;
+                i = NQPAD;
+                w = 0;
+            } else if (i == NQR - 1) {
+                i = 0;
+                w++;
+            } else {
+                i++;
+            }
+        }
+        const int qbase = qgAddr(s, grp);
+    store_angles:
+        for (int j = 0; j < nw; j++) {
+#pragma HLS PIPELINE II = 1
+#pragma HLS LOOP_TRIPCOUNT max = 2 * NQ5
+            const qword_t q = qg[w0 + j];
+            qmem[qbase + j] = q;
+            qwords.write(q);
+        }
+    }
+}
+
+// Rotations of the blocks of the band by the angles of stage s (rotateTile,
+// NLANE columns at a time; the words of the angles from collectAngles).
+// Analysis: then the sign flips (mus), and in the last stage the
+// coefficient mask (the outputs but channel PS are zero as the mask would
+// make them). Synthesis (synth): the sign flips, then the transposed
+// rotations (s = 0: the final rotation, W and U)
+void rotate(hls::stream<qword_t> &qwords, hls::stream<blk_t> &blocks, const float prm[NPRM], int s,
+            bool synth, blk_t Y[NBLK])
+{
+    bool negIn[NDEC], negOut[NDEC], drop[NDEC];
+#pragma HLS ARRAY_PARTITION variable = negIn type = complete
+#pragma HLS ARRAY_PARTITION variable = negOut type = complete
 #pragma HLS ARRAY_PARTITION variable = drop type = complete
     for (int j = 0; j < PA; j++) {
-#pragma HLS PIPELINE II = 1
-        negW[j] = prm[P_V0W + j] < 0;
-        negU[j] = ((s == 0) ? prm[P_V0U + j] : prm[P_MUS + (s - 1) * PA + j]) < 0;
+        const bool aW = prm[P_V0W + j] < 0, aU = ((s == 0) ? prm[P_V0U + j] : prm[P_MUS + (s - 1) * PA + j]) < 0;
+        const bool sW = prm[P_V0TW + j] < 0, sU = ((s == 0) ? prm[P_V0TU + j] : prm[P_SYNMUS + (s - 1) * PA + j]) < 0;
+        negOut[j] = !synth && s == 0 && aW;
+        negOut[PS + j] = !synth && aU;
+        negIn[j] = synth && s == 0 && sW;
+        negIn[PS + j] = synth && sU;
     }
-    for (int j = 0; j < NDEC; j++) drop[j] = (s == NSTAGES) && prm[P_MASK + j] == 0.0f;
+    for (int j = 0; j < NDEC; j++) drop[j] = !synth && (s == NSTAGES) && prm[P_MASK + j] == 0.0f;
+    const bool zeroU = !synth && (s == NSTAGES);
     qctr_t ctr[2][NROT];
     loadCenters(prm, s, ctr[0], ctr[1]);
     qword_t qa[NLANE][2 * NQ5 * NG];      // the angles of the groups of a column, as in qmem
@@ -442,56 +535,34 @@ void rotate(hls::stream<arow_t> &angles, hls::stream<blk_t> &blocks, const float
     float v[NLANE][SUBROWS][NDEC];
 #pragma HLS ARRAY_PARTITION variable = v type = complete dim = 1
 #pragma HLS ARRAY_PARTITION variable = v type = complete dim = 3
-    // The blocks are read one per cycle, the angles one row of the NB
-    // blocks per cycle, put together NQR rows to a word
+    const int nw = qgWords(s), w0 = (s == 0) ? 0 : NQ5;
 tiles:
     for (int c0 = 0; c0 < NCOLS; c0 += NLANE) {
         const int nc = (NCOLS - c0 < NLANE) ? NCOLS - c0 : NLANE;
     read:
         for (int l = 0; l < nc; l++) {
 #pragma HLS LOOP_TRIPCOUNT max = NLANE
-            for (int g = 0; g < NG; g++) {
-                for (int b = 0; b < NB; b++) {
+        read_blocks:
+            for (int r = 0; r < SUBROWS; r++) {
 #pragma HLS PIPELINE II = 1
-                    const blk_t y = blocks.read();
-                    for (int j = 0; j < NDEC; j++) v[l][g * NB + b][j] = y.v[j];
-                }
-                // The rows go in at the top of a word and down one place per
-                // row, so that a word is complete after its last place (the
-                // leading zero angles of W: the first word, the first places
-                // of the second, as acc starts from zero)
-                qa[l][g] = 0;
-                ap_uint<NQB * NB * NQR> acc = 0;
-                bool toW = (s == 0);
-                int i = toW ? (NZ0 + NQPAD) % NQR : NQPAD, w = toW ? (NZ0 + NQPAD) / NQR : 0;
-            read_angles:
-                for (int a = 0; a < nA; a++) {
+                const blk_t y = blocks.read();
+                for (int j = 0; j < NDEC; j++) v[l][r][j] = flip(negIn[j], y.v[j]);
+            }
+            int g = 0, w = 0;
+        read_words:
+            for (int i = 0; i < NG * nw; i++) {
 #pragma HLS PIPELINE II = 1
-#pragma HLS LOOP_TRIPCOUNT max = 49
-                    const arow_t z = angles.read();
-                    const int k = w * NQR + i - NQPAD;
-                    const qctr_t ck = ctr[toW ? 0 : 1][k];
-                    ap_uint<NQB * NB> row;
-                    for (int b = 0; b < NB; b++) row.range(NQB * b + NQB - 1, NQB * b) = encodeAngle(toAngle(z.v[b]), ck);
-                    acc = (acc >> (NQB * NB)) | (ap_uint<NQB * NB * NQR>(row) << (NQB * NB * (NQR - 1)));
-                    if (i == NQR - 1) {
-                        qa[l][((toW ? 0 : NQ5) + w) * NG + g] = acc;
-                        acc = 0;
-                    }
-                    if (i == NQR - 1 && toW && w == NQ5 - 1) {   // W done: U from its first angle
-                        toW = false;
-                        i = NQPAD;
-                        w = 0;
-                    } else if (i == NQR - 1) {
-                        i = 0;
-                        w++;
-                    } else {
-                        i++;
-                    }
+#pragma HLS LOOP_TRIPCOUNT max = NG * 2 * NQ5
+                qa[l][(w0 + w) * NG + g] = qwords.read();
+                if (w == nw - 1) {
+                    w = 0;
+                    g++;
+                } else {
+                    w++;
                 }
             }
         }
-        rotateTile(v, qa, ctr, s, nc, false);
+        rotateTile(v, qa, ctr, s, nc, synth);
     write:
         for (int l = 0; l < nc; l++) {
 #pragma HLS LOOP_TRIPCOUNT max = NLANE
@@ -499,11 +570,11 @@ tiles:
 #pragma HLS PIPELINE II = 1
                 blk_t o;
                 for (int j = 0; j < PA; j++) {
-                    o.v[j] = (s == 0) ? flip(negW[j], v[l][r][j]) : v[l][r][j];
-                    if (s == NSTAGES && j > 0) {
+                    o.v[j] = flip(negOut[j], v[l][r][j]);
+                    if (zeroU && j > 0) {
                         o.v[PS + j] = 0.0f;
                     } else {
-                        o.v[PS + j] = flip(negU[j], v[l][r][PS + j]);
+                        o.v[PS + j] = flip(negOut[PS + j], v[l][r][PS + j]);
                     }
                 }
                 for (int j = 0; j < NDEC; j++) {
@@ -512,114 +583,31 @@ tiles:
                 Y[(c0 + l) * SUBROWS + r] = o;
             }
         }
-        // the words of the groups of a column, one per cycle
-        const int nw = qgWords(s), w0 = (s == 0) ? 0 : NQ5;
-    store_columns:
-        for (int l = 0; l < nc; l++) {
-#pragma HLS LOOP_TRIPCOUNT max = NLANE
-            const int qbase = qgAddr(s, (c0 + l) * NG);
-            int g = 0, w = 0;
-        store_angles:
-            for (int i = 0; i < NG * nw; i++) {
-#pragma HLS PIPELINE II = 1
-#pragma HLS LOOP_TRIPCOUNT max = NG * 2 * NQ5
-                qmem[qbase + i] = qa[l][(w0 + w) * NG + g];
-                if (w == nw - 1) {
-                    w = 0;
-                    g++;
-                } else {
-                    w++;
-                }
-            }
-        }
     }
 }
 
-// One analysis stage: features -> estimator -> rotations, as a dataflow
-void analysisStage(const blk_t Yin[NBLK], blk_t Yout[NBLK], const float prm[NPRM],
-                   const wraw_t *wmem, const braw_t *bmem, const float *lnmem,
-                   qword_t qmem[NQMEM], int s, bool load)
+// One stage of the analysis (features -> estimator -> angle words ->
+// rotations) or of the synthesis (synth: the blocks and the stored angle
+// words -> transposed rotations; the estimator idles), as a dataflow. prm
+// and prm2 are two copies of the small parameters (the tasks cannot share
+// a memory)
+void stage(const blk_t Yin[NBLK], blk_t Yout[NBLK], const float prm[NPRM], const float prm2[NPRM],
+           const wraw_t *wmem, const braw_t *bmem, const float *lnmem,
+           qword_t qmem[NQMEM], int s, bool synth, bool load)
 {
 #pragma HLS DATAFLOW
     hls::stream<row_t, FIFO> features;
-    // a column of angles, so that the estimator goes on while the
-    // rotation works on the previous column; the blocks one column more
-    hls::stream<arow_t, NG * NAMAX> angles;
-    hls::stream<blk_t, (2 * NG + 24) * NB> blocks;  // the groups the estimator holds, and two columns
-    gather(Yin, s, features, blocks);
-    est_engine(features, angles, wmem, bmem, lnmem, s, NCOLS * NG, load);
-    rotate(angles, blocks, prm, s, Yout, qmem);
-}
-
-//---------------------------------------------------------------------------
-// Synthesis: the transposed rotations of stage s (s = 0: the final
-// rotation, W and U), after the sign flips, from the angles in qmem
-// (rotateTile, NLANE columns at a time)
-void synthesisRotation(const blk_t Yin[NBLK], blk_t Yout[NBLK], const float prm[NPRM], int s,
-                       const qword_t qmem[NQMEM])
-{
-    bool negW[PS], negU[PA];
-#pragma HLS ARRAY_PARTITION variable = negW type = complete
-#pragma HLS ARRAY_PARTITION variable = negU type = complete
-    for (int j = 0; j < PA; j++) {
-#pragma HLS PIPELINE II = 1
-        negW[j] = prm[P_V0TW + j] < 0;
-        negU[j] = ((s == 0) ? prm[P_V0TU + j] : prm[P_SYNMUS + (s - 1) * PA + j]) < 0;
-    }
-    qctr_t ctr[2][NROT];
-    loadCenters(prm, s, ctr[0], ctr[1]);
-    qword_t qa[NLANE][2 * NQ5 * NG];      // the angles of the groups of a column, as in qmem
-#pragma HLS ARRAY_PARTITION variable = qa type = complete dim = 1
-    float v[NLANE][SUBROWS][NDEC];
-#pragma HLS ARRAY_PARTITION variable = v type = complete dim = 1
-#pragma HLS ARRAY_PARTITION variable = v type = complete dim = 3
-tiles:
-    for (int c0 = 0; c0 < NCOLS; c0 += NLANE) {
-        const int nc = (NCOLS - c0 < NLANE) ? NCOLS - c0 : NLANE;
-    read:
-        for (int l = 0; l < nc; l++) {
-#pragma HLS LOOP_TRIPCOUNT max = NLANE
-            for (int r = 0; r < SUBROWS; r++) {
-#pragma HLS PIPELINE II = 1
-                const blk_t y = Yin[(c0 + l) * SUBROWS + r];
-                for (int j = 0; j < PS; j++) {
-                    v[l][r][j] = (s == 0) ? flip(negW[j], y.v[j]) : y.v[j];
-                    v[l][r][PS + j] = flip(negU[j], y.v[PS + j]);
-                }
-            }
-        }
-        // the words of the groups of a column, one per cycle
-        const int nw = qgWords(s), w0 = (s == 0) ? 0 : NQ5;
-    read_columns:
-        for (int l = 0; l < nc; l++) {
-#pragma HLS LOOP_TRIPCOUNT max = NLANE
-            const int qbase = qgAddr(s, (c0 + l) * NG);
-            int g = 0, w = 0;
-        read_angles:
-            for (int i = 0; i < NG * nw; i++) {
-#pragma HLS PIPELINE II = 1
-#pragma HLS LOOP_TRIPCOUNT max = NG * 2 * NQ5
-                qa[l][(w0 + w) * NG + g] = qmem[qbase + i];
-                if (w == nw - 1) {
-                    w = 0;
-                    g++;
-                } else {
-                    w++;
-                }
-            }
-        }
-        rotateTile(v, qa, ctr, s, nc, true);
-    write:
-        for (int l = 0; l < nc; l++) {
-#pragma HLS LOOP_TRIPCOUNT max = NLANE
-            for (int r = 0; r < SUBROWS; r++) {
-#pragma HLS PIPELINE II = 1
-                blk_t o;
-                for (int j = 0; j < NDEC; j++) o.v[j] = v[l][r][j];
-                Yout[(c0 + l) * SUBROWS + r] = o;
-            }
-        }
-    }
+    hls::stream<arow_t, NG * NAMAX> angles;   // a column of angles
+    // the words of the angles of a tile, so that the estimator goes on
+    // while the rotation works on the previous tile
+    hls::stream<qword_t, NLANE * NG * 2 * NQ5 + 8> qwords;
+    // the blocks of the groups that the estimator holds, of two columns,
+    // and of those that arrive during the rotations of a tile
+    hls::stream<blk_t, (2 * NG + 48) * NB> blocks;
+    gather(Yin, s, synth, features, blocks);
+    est_engine(features, angles, wmem, bmem, lnmem, s, synth ? 0 : NCOLS * NG, load);
+    collectAngles(angles, prm2, s, synth, qmem, qwords);
+    rotate(qwords, blocks, prm, s, synth, Yout);
 }
 
 } // namespace bdf
@@ -651,16 +639,19 @@ extern "C" void salsun2d_band_df(hls::burst_maxi<float> src, const float *prm, c
 #pragma HLS AGGREGATE variable = B
 #pragma HLS BIND_STORAGE variable = A type = ram_t2p impl = uram
 #pragma HLS BIND_STORAGE variable = B type = ram_t2p impl = uram
-#pragma HLS ALLOCATION function instances = analysisStage limit = 1
+#pragma HLS ALLOCATION function instances = stage limit = 1
+#pragma HLS ALLOCATION function instances = atomExtension limit = 1
     // the angles of the band for the synthesis (URAM), written by the analysis
     static qword_t qmem[NQMEM];
 #pragma HLS BIND_STORAGE variable = qmem type = ram_t2p impl = uram latency = 3
     // the small parameters, read once (the tasks of a dataflow region
     // cannot share their memory interface)
-    float prmL[NPRM];
+    float prmL[NPRM], prmL2[NPRM];
     for (int i = 0; i < NPRM; i++) {
 #pragma HLS PIPELINE II = 1
-        prmL[i] = prm[i];
+        const float p = prm[i];
+        prmL[i] = p;
+        prmL2[i] = p;
     }
     bool load = true;                          // the estimator parameters, once per call
 bands:
@@ -670,17 +661,25 @@ bands:
         if (k < first_band || k >= first_band + num_bands) continue;
 
         blockDct(src, prmL, r0, A);
-        for (int s = 0; s <= NSTAGES; s++) {
-            if (s > 0) atomExtension(B, A, SHIFT[s - 1][0], SHIFT[s - 1][1], TARGET[s - 1]);
-            analysisStage(A, B, prmL, wmem, bmem, lnmem, qmem, s, load);
+        // The stages of the analysis (0 to NSTAGES), then of the synthesis
+        // (NSTAGES to 0), all from A to B with the same rotation units,
+        // after the atom extension from B to A (but before the first; a
+        // copy before the first stage of the synthesis)
+    stages:
+        for (int it = 0; it < 2 * (NSTAGES + 1); it++) {
+            const bool synth = it > NSTAGES;
+            const int s = synth ? 2 * NSTAGES + 1 - it : it;
+            int sv = 0, sh = 0, target = 0;
+            if (!synth && s > 0) {
+                sv = SHIFT[s - 1][0]; sh = SHIFT[s - 1][1]; target = TARGET[s - 1];
+            } else if (synth && s < NSTAGES) {
+                sv = SYNSHIFT[s][0]; sh = SYNSHIFT[s][1]; target = SYNTARGET[s];
+            }
+            if (it > 0) atomExtension(B, A, sv, sh, target);
+            stage(A, B, prmL, prmL2, wmem, bmem, lnmem, qmem, s, synth, load);
             load = false;
         }
-        for (int s = NSTAGES; s >= 1; s--) {
-            synthesisRotation(B, A, prmL, s, qmem);
-            atomExtension(A, B, SYNSHIFT[s - 1][0], SYNSHIFT[s - 1][1], SYNTARGET[s - 1]);
-        }
-        synthesisRotation(B, A, prmL, 0, qmem);
-        blockIdct(A, prmL, r0, dst);
+        blockIdct(B, prmL, r0, dst);
     }
     // the estimators take no statistics of the frame: stats_in is not read,
     // and stats_out is cleared (ports kept for the host programs)

@@ -47,7 +47,11 @@ void fc(hls::stream<row_t> &in, hls::stream<arow_t> &out, hls::stream<wword_t> &
 #pragma HLS AGGREGATE variable = W
 #pragma HLS ARRAY_PARTITION variable = W type = complete dim = 1
 #pragma HLS ARRAY_PARTITION variable = B type = complete dim = 1
+#ifdef EST_W_BRAM                    // small layers: block RAM instead of URAM
+#pragma HLS BIND_STORAGE variable = W type = ram_s2p impl = bram
+#else
 #pragma HLS BIND_STORAGE variable = W type = ram_s2p impl = uram
+#endif
 #pragma HLS BIND_STORAGE variable = B type = ram_s2p
     if (load) {                         // rows in order, the words of a row in order
     load_w:
@@ -520,38 +524,58 @@ void est_engine(hls::stream<row_t> &features, hls::stream<arow_t> &angles, const
     hls::stream<row_t, 256> keep;
     hls::stream<lnsum_t, 2> sums;
     hls::stream<lnms_t, 2> ms;
-    hls::stream<row_t, FIFO> f0, x0, a0, f1;
-    hls::stream<arow_t, FIFO> z10, z20, zo;
-    // groups wait for their two FC layers: about three groups (135 rows) in
-    // stage 0, more than 512 rows at times (the same URAM up to 4096)
-    hls::stream<row_t, 1024> skip0;
+    hls::stream<row_t, FIFO> f0;
+    // the streams of residual block R; groups wait in skip for their two FC
+    // layers: about three groups (135 rows) in stage 0, more than 512 rows
+    // at times (the same URAM up to 4096)
+#define RESSTREAMS(R, FOUT)                        \
+    hls::stream<row_t, FIFO> x##R, a##R, FOUT;     \
+    hls::stream<arow_t, FIFO> z1##R, z2##R;        \
+    hls::stream<row_t, 1024> skip##R;
+    RESSTREAMS(0, f1)
 #pragma HLS BIND_STORAGE variable = skip0 type = fifo impl = uram
 #if EST_NRES > 1
-    hls::stream<row_t, FIFO> x1, a1, f2;
-    hls::stream<arow_t, FIFO> z11, z21;
-    hls::stream<row_t, 1024> skip1;
+    RESSTREAMS(1, f2)
 #pragma HLS BIND_STORAGE variable = skip1 type = fifo impl = uram
 #endif
 #if EST_NRES > 2
-    hls::stream<row_t, FIFO> x2, a2, f3;
-    hls::stream<arow_t, FIFO> z12, z22;
-    hls::stream<row_t, 1024> skip2;
+    RESSTREAMS(2, f3)
 #pragma HLS BIND_STORAGE variable = skip2 type = fifo impl = uram
 #endif
+#if EST_NRES > 3
+    RESSTREAMS(3, f4)
+#pragma HLS BIND_STORAGE variable = skip3 type = fifo impl = uram
+#endif
+#if EST_NRES > 4
+    RESSTREAMS(4, f5)
+#pragma HLS BIND_STORAGE variable = skip4 type = fifo impl = uram
+#endif
+    hls::stream<arow_t, FIFO> zo;
     loader(wmem, bmem, lnmem, w1s, w2s, wos, b1s, b2s, bos, lns, load);
     ln_sums(features, keep, sums, d.nF, ngroups);
     ln_scale(sums, ms, d.nF, ngroups);
     ln_norm(keep, ms, f0, lns, d.nF, d.vec, ngroups, load);
     RESBLOCK(0, f0, f1)
-#if EST_NRES == 1
 #define EST_LAST f1
-#elif EST_NRES == 2
+#if EST_NRES > 1
     RESBLOCK(1, f1, f2)
+#undef EST_LAST
 #define EST_LAST f2
-#else
-    RESBLOCK(1, f1, f2)
+#endif
+#if EST_NRES > 2
     RESBLOCK(2, f2, f3)
+#undef EST_LAST
 #define EST_LAST f3
+#endif
+#if EST_NRES > 3
+    RESBLOCK(3, f3, f4)
+#undef EST_LAST
+#define EST_LAST f4
+#endif
+#if EST_NRES > 4
+    RESBLOCK(4, f4, f5)
+#undef EST_LAST
+#define EST_LAST f5
 #endif
     fc<2 * NRES, FCO, OPAR_O>(EST_LAST, zo, wos, bos, d.nF, d.ngf, d.nA, d.wo, d.bo, ngroups, load);
     angle_rows(zo, angles, d.nA, ngroups);

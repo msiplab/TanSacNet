@@ -62,7 +62,7 @@ constexpr int SPLIT = PH / P;   // on-chip words of a host word
 constexpr int OPAR_R = EST_OPAR_R;   // FC outputs per cycle, residual blocks
 constexpr int OPAR_O = EST_OPAR_O;   // FC outputs per cycle, output layer
 constexpr int NEST = 5;         // estimators
-constexpr int NRES = EST_NRES;  // residual blocks (1 to 3)
+constexpr int NRES = EST_NRES;  // residual blocks (1 to 5)
 constexpr int NFK[NEST] = {135, 72, 72, 72, 72};   // features
 constexpr int NHK[NEST] = {EST_NH0, EST_NH1, EST_NH1, EST_NH1, EST_NH1};   // hidden units
 constexpr int NAK[NEST] = {49, 28, 28, 28, 28};    // predicted angles
@@ -77,7 +77,7 @@ constexpr int OPARK[3] = {OPAR_R, OPAR_R, OPAR_O};
 constexpr int hwords(int n) { return (n + PH - 1) / PH; }  // host words of a row
 constexpr int words(int n) { return SPLIT * hwords(n); }   // on-chip words of a row
 static_assert(SPLIT * P == PH, "an on-chip word is a whole part of a host word");
-static_assert(NRES >= 1 && NRES <= 3, "1 to 3 residual blocks");
+static_assert(NRES >= 1 && NRES <= 5, "1 to 5 residual blocks");
 // a pass of an FC layer over its outputs covers the reading of P inputs
 // (it idles after the outputs, if they take less than P cycles), and its
 // passes must cover the sending of the outputs (one per cycle)
@@ -183,7 +183,7 @@ constexpr int bankWordOffset(int kind, int opar, int k)
 }
 
 // Parameter memory, in order: W1 of residual block 0 for estimators 0..4,
-// W2 of block 0, W1 and W2 of blocks 1 and 2, then Wo of estimators 0..4
+// W2 of block 0, W1 and W2 of the later blocks, then Wo of estimators 0..4
 // (rows of hwords(nIn) words, zero-padded; W1 has
 // NHK rows of NFK weights, W2 NFK rows of NHK); biases B1, B2 per block, then
 // Bo (same order); LayerNorm parameters of the input (estimators in order)
