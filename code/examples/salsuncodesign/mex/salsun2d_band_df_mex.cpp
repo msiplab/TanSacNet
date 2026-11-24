@@ -6,8 +6,7 @@
 //   [Y, sums] = salsun2d_band_df_mex(xclbinPath, X, prm, W, B, LN, statsIn, bandRows, halo)
 //   salsun2d_band_df_mex('release')
 //
-//   X        : one frame, szy x szx single, or one frame per compute unit,
-//              szy x szx x n
+//   X        : one frame, szy x szx single, or n frames, szy x szx x n
 //   prm      : the small parameters (368 single, or 515 with the centers of
 //              the angles, proto/band_df.h; the rest zero)
 //   W        : the estimator weights, 24 x NWORDS double (pack_est_df),
@@ -28,7 +27,9 @@
 //
 // With one frame, the bands are split into contiguous ranges, one per
 // compute unit, run at the same time; with n frames, frame j runs whole on
-// unit j. The device, the units and the buffers are opened on the first
+// unit mod(j, units), and every unit has two sets of buffers, so that the
+// next frame of a unit is transferred while it works on one, and the
+// output of a frame transferred while it works on the next. The device, the units and the buffers are opened on the first
 // call and reused; the parameters are transferred only when they change.
 //
 // Copyright (c) 2026, Shogo MURAMATSU
@@ -70,6 +71,7 @@ constexpr int NQG = 36;          // angle words per group
 struct Unit {
     xrt::kernel kernel;
     xrt::bo x, prm, w, b, ln, sin, y, sout, q;
+    xrt::bo x2, sin2, y2, sout2;     // the second set of the frame buffers
 };
 
 struct Accelerator {
@@ -134,11 +136,15 @@ void allocate(Accelerator &a, size_t nBytesX, size_t nBytesQ, size_t nWords, siz
         u.y = xrt::bo(a.device, nBytesX, u.kernel.group_id(6));
         u.sout = xrt::bo(a.device, 160 * sizeof(float), u.kernel.group_id(7));
         if (a.qmemPort) u.q = xrt::bo(a.device, nBytesQ, u.kernel.group_id(8));
+        u.x2 = xrt::bo(a.device, nBytesX, u.kernel.group_id(0));
+        u.sin2 = xrt::bo(a.device, 160 * sizeof(float), u.kernel.group_id(5));
+        u.y2 = xrt::bo(a.device, nBytesX, u.kernel.group_id(6));
+        u.sout2 = xrt::bo(a.device, 160 * sizeof(float), u.kernel.group_id(7));
         // The outputs written once from the host: in memory the host had not
         // written since the card was programmed, the writes of the kernel
         // were lost on the card (uninitialized ECC, it seems), and a unit
         // working on some bands only returned what was there before
-        for (xrt::bo *bo : {&u.y, &u.sout, &u.q}) {
+        for (xrt::bo *bo : {&u.y, &u.sout, &u.q, &u.y2, &u.sout2}) {
             if (!*bo) continue;
             std::memset(bo->map(), 0, bo->size());
             bo->sync(XCL_BO_SYNC_BO_TO_DEVICE);
@@ -186,11 +192,23 @@ std::vector<uint8_t> packWeights(const double *w, size_t nWords)
     return out;
 }
 
-// Starts unit u on bands first .. first + count - 1
-xrt::run start(const Accelerator &a, Unit &u, int first, int count)
+// The frame buffers of set k (0 or 1) of unit u
+struct FrameBufs {
+    xrt::bo &x, &sin, &y, &sout;
+};
+FrameBufs bufs(Unit &u, int k)
 {
-    if (a.qmemPort) return u.kernel(u.x, u.prm, u.w, u.b, u.ln, u.sin, u.y, u.sout, u.q, first, count);
-    return u.kernel(u.x, u.prm, u.w, u.b, u.ln, u.sin, u.y, u.sout, first, count);
+    if (k == 0) return {u.x, u.sin, u.y, u.sout};
+    return {u.x2, u.sin2, u.y2, u.sout2};
+}
+
+// Starts unit u on bands first .. first + count - 1, with the frame buffers
+// of set k
+xrt::run start(const Accelerator &a, Unit &u, int first, int count, int k = 0)
+{
+    FrameBufs f = bufs(u, k);
+    if (a.qmemPort) return u.kernel(f.x, u.prm, u.w, u.b, u.ln, f.sin, f.y, f.sout, u.q, first, count);
+    return u.kernel(f.x, u.prm, u.w, u.b, u.ln, f.sin, f.y, f.sout, first, count);
 }
 
 // First block row of band k (as in the kernel: the last band is moved up)
@@ -246,10 +264,6 @@ void mexFunction(int nlhs, mxArray *plhs[], int nrhs, const mxArray *prhs[])
         Accelerator &a = acquire(xclbinPath);
         allocate(a, nBytesX, nBytesQ, nWords, nBias, nLn);
         const size_t nUnits = a.units.size();
-        if (nFrames > nUnits) {
-            mexErrMsgIdAndTxt("salsun2d_band_df_mex:invalidInput", "%d frames need as many compute units (%d).",
-                              (int)nFrames, (int)nUnits);
-        }
         // Parameters: converted and transferred only when they change
         std::vector<uint8_t> params(nPrm * sizeof(float) + nWords * P * sizeof(double) +
                                     nBias * sizeof(double) + nLn * sizeof(float));
@@ -285,21 +299,38 @@ void mexFunction(int nlhs, mxArray *plhs[], int nrhs, const mxArray *prhs[])
         std::vector<xrt::run> runs;
         std::vector<int> first, count;
         if (nFrames > 1) {
-            for (size_t j = 0; j < nFrames; j++) {
-                Unit &u = a.units[j];
-                std::memcpy(u.x.map<float *>(), xp + j * szy * szx, nBytesX);
-                std::memcpy(u.sin.map<float *>(), sp + j * 160, 160 * sizeof(float));
-                u.x.sync(XCL_BO_SYNC_BO_TO_DEVICE);
-                u.sin.sync(XCL_BO_SYNC_BO_TO_DEVICE);
-                runs.push_back(start(a, u, 0, nBands));
+            // Frame j on unit j % nUnits with buffer set (j / nUnits) % 2:
+            // the input of frame j + nUnits is loaded while frame j runs,
+            // and the output of frame j read while frame j + nUnits runs
+            auto load = [&](size_t j) {
+                FrameBufs f = bufs(a.units[j % nUnits], (int)((j / nUnits) % 2));
+                std::memcpy(f.x.map<float *>(), xp + j * szy * szx, nBytesX);
+                std::memcpy(f.sin.map<float *>(), sp + j * 160, 160 * sizeof(float));
+                f.x.sync(XCL_BO_SYNC_BO_TO_DEVICE);
+                f.sin.sync(XCL_BO_SYNC_BO_TO_DEVICE);
+            };
+            auto launch = [&](size_t j) {
+                return start(a, a.units[j % nUnits], 0, nBands, (int)((j / nUnits) % 2));
+            };
+            auto store = [&](size_t j) {
+                FrameBufs f = bufs(a.units[j % nUnits], (int)((j / nUnits) % 2));
+                f.y.sync(XCL_BO_SYNC_BO_FROM_DEVICE);
+                f.sout.sync(XCL_BO_SYNC_BO_FROM_DEVICE);
+                std::memcpy(yp + j * szy * szx, f.y.map<float *>(), nBytesX);
+                std::memcpy(so + j * 160, f.sout.map<float *>(), 160 * sizeof(float));
+            };
+            runs.resize(nFrames);
+            for (size_t j = 0; j < std::min(nFrames, nUnits); j++) {
+                load(j);
+                runs[j] = launch(j);
             }
+            for (size_t j = nUnits; j < std::min(nFrames, 2 * nUnits); j++) load(j);
             for (size_t j = 0; j < nFrames; j++) {
-                Unit &u = a.units[j];
                 runs[j].wait();
-                u.y.sync(XCL_BO_SYNC_BO_FROM_DEVICE);
-                u.sout.sync(XCL_BO_SYNC_BO_FROM_DEVICE);
-                std::memcpy(yp + j * szy * szx, u.y.map<float *>(), nBytesX);
-                std::memcpy(so + j * 160, u.sout.map<float *>(), 160 * sizeof(float));
+                if (j + nUnits < nFrames) runs[j + nUnits] = launch(j + nUnits);
+                store(j);
+                if (j + 2 * nUnits < nFrames) load(j + 2 * nUnits);
+                runs[j] = xrt::run();
             }
         } else {
             // Bands of one frame split into contiguous ranges, the first units one more

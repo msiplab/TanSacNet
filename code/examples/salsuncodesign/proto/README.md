@@ -247,5 +247,14 @@ frame instead of 5.2 J (with the overhead of MATLAB). `build_fhd3_r5w033.sh`
 and `build_fhd3_r5w033_u.sh` (R5 W1/3, weights in BRAM with `-DEST_W_BRAM`
 or in URAM) are the builds that did not route with the earlier kernel.
 
+`salsun2d_band_df_mex` now takes any number of frames in one call: frame j
+runs on unit mod(j, units), and every unit has two sets of frame buffers,
+so that the next frame of a unit goes to the card while it works on one
+and the output of a frame comes back while it works on the next
+(`salsun2d_band_df_u250` passes all frames at once). With the same
+output bit by bit, 60 frames take 0.051 s per frame with `build_fhd3_sh.sh`
+including MATLAB (0.077 s before; 0.058 s with `build_fhd3_w033.sh`): the
+time of the kernels, about 0.050 s.
+
 `tb_band_fhd.cpp` and `tb_band_split.cpp` are not yet updated to these
 estimators.

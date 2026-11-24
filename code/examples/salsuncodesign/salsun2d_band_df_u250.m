@@ -18,8 +18,9 @@ function [y,info] = salsun2d_band_df_u250(u,params,target,options)
 %   params as from salsun2d_extract_params, with the estimators of
 %   proto/est_df.h (input layer normalization, tanh, asin(tanh) outputs),
 %   which take no statistics of the frame: the frames then go to the card
-%   one per compute unit and call, and the statistics options are not
-%   used.
+%   all in one call of the MEX, which runs them on the compute units in
+%   turn and transfers the next frame of a unit while it works on one, and
+%   the statistics options are not used.
 %   Xclbin gives the path of another xclbin. AngleCenters gives the
 %   centers of the angles for a kernel that stores them as offsets
 %   (QOFS < QBITS; salsun2d_angle_centers).
@@ -55,7 +56,7 @@ arguments
 end
 salsun2d_assert_plain(params,'salsun2d_band_df_u250');
 here = fileparts(mfilename('fullpath'));
-addpath(fullfile(here,'proto'));
+if exist('pack_est_df','file') ~= 2, addpath(fullfile(here,'proto')); end
 buildDir = fullfile(here,'proto','build',target);
 frameSize = [size(u,1) size(u,2)];
 xclbinPath = fullfile(buildDir,sprintf('salsun2d_band_df_%dx%d_b%dh%d_cu%d.xclbin',frameSize, ...
@@ -94,15 +95,11 @@ end
 
 if isfield(params.V0.Estimator,'StdScope') && strcmp(params.V0.Estimator.StdScope,'layer')
     % Estimators that normalize their state themselves take no statistics
-    % of the frame: the frames go to the card as they are, one per
-    % compute unit and call (the statistics ports are not used)
-    nFrames = size(u,3);
-    y = zeros(size(u),'single');
-    for t = 1:options.ComputeUnits:nFrames
-        idx = t:min(t+options.ComputeUnits-1,nFrames);
-        y(:,:,idx) = salsun2d_band_df_mex(xclbinPath,u(:,:,idx),prm,W,b,LN, ...
-            zeros(16,L.NEst,2,numel(idx),'single'),options.BandRows,options.Halo);
-    end
+    % of the frame: the frames go to the card as they are, all in one call
+    % (the MEX runs them on the compute units in turn and overlaps the
+    % transfers with the kernels; the statistics ports are not used)
+    y = salsun2d_band_df_mex(xclbinPath,u,prm,W,b,LN, ...
+        zeros(16,L.NEst,2,size(u,3),'single'),options.BandRows,options.Halo);
     info = struct('Statistics','none');
     return
 end
