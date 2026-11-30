@@ -8,7 +8,8 @@
 // pipeline over groups of NB blocks of a column (est_df.cpp), between a
 // task that gathers the neighbor coefficients (its state) and a task that
 // rotates the coefficients of the column. The angles, rounded to QBITS
-// bits, are kept on chip (qmem, URAM) for the synthesis, as offsets of
+// bits, are kept on chip (qmem, URAM; in DDR with QMEM_DDR = 1, the qmem
+// argument after stats_out) for the synthesis, as offsets of
 // QOFS bits from a center per angle (prm), saturated (QOFS = QBITS: the
 // angles themselves).
 //
@@ -49,6 +50,9 @@
 #endif
 #ifndef ROT_L
 #define ROT_L 5                   // columns of the band rotated at a time
+#endif
+#ifndef QMEM_DDR
+#define QMEM_DDR 0                // 1: the angles of the band in DDR (the qmem argument), not URAM
 #endif
 
 namespace bdf {
@@ -117,6 +121,9 @@ typedef ap_int<NQA> qctr_t;                 // the center of an angle
 extern "C" void salsun2d_band_df(hls::burst_maxi<float> src, const float *prm, const estdf::wraw_t *wmem,
                                  const estdf::braw_t *bmem, const float *lnmem,
                                  const float *stats_in, float *dst, float *stats_out,
+#if QMEM_DDR
+                                 bdf::qword_t *qmem,
+#endif
                                  int first_band, int num_bands);
 
 #endif

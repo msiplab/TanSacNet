@@ -47,7 +47,7 @@ void fc(hls::stream<row_t> &in, hls::stream<arow_t> &out, hls::stream<wword_t> &
 #pragma HLS AGGREGATE variable = W
 #pragma HLS ARRAY_PARTITION variable = W type = complete dim = 1
 #pragma HLS ARRAY_PARTITION variable = B type = complete dim = 1
-#ifdef EST_W_BRAM                    // small layers: block RAM instead of URAM
+#ifdef EST_W_BRAM                    // block RAM instead of URAM (also the skip FIFOs)
 #pragma HLS BIND_STORAGE variable = W type = ram_s2p impl = bram
 #else
 #pragma HLS BIND_STORAGE variable = W type = ram_s2p impl = uram
@@ -533,22 +533,42 @@ void est_engine(hls::stream<row_t> &features, hls::stream<arow_t> &angles, const
     hls::stream<arow_t, FIFO> z1##R, z2##R;        \
     hls::stream<row_t, 1024> skip##R;
     RESSTREAMS(0, f1)
+#ifdef EST_W_BRAM
+#pragma HLS BIND_STORAGE variable = skip0 type = fifo impl = bram
+#else
 #pragma HLS BIND_STORAGE variable = skip0 type = fifo impl = uram
+#endif
 #if EST_NRES > 1
     RESSTREAMS(1, f2)
+#ifdef EST_W_BRAM
+#pragma HLS BIND_STORAGE variable = skip1 type = fifo impl = bram
+#else
 #pragma HLS BIND_STORAGE variable = skip1 type = fifo impl = uram
+#endif
 #endif
 #if EST_NRES > 2
     RESSTREAMS(2, f3)
+#ifdef EST_W_BRAM
+#pragma HLS BIND_STORAGE variable = skip2 type = fifo impl = bram
+#else
 #pragma HLS BIND_STORAGE variable = skip2 type = fifo impl = uram
+#endif
 #endif
 #if EST_NRES > 3
     RESSTREAMS(3, f4)
+#ifdef EST_W_BRAM
+#pragma HLS BIND_STORAGE variable = skip3 type = fifo impl = bram
+#else
 #pragma HLS BIND_STORAGE variable = skip3 type = fifo impl = uram
+#endif
 #endif
 #if EST_NRES > 4
     RESSTREAMS(4, f5)
+#ifdef EST_W_BRAM
+#pragma HLS BIND_STORAGE variable = skip4 type = fifo impl = bram
+#else
 #pragma HLS BIND_STORAGE variable = skip4 type = fifo impl = uram
+#endif
 #endif
     hls::stream<arow_t, FIFO> zo;
     loader(wmem, bmem, lnmem, w1s, w2s, wos, b1s, b2s, bos, lns, load);

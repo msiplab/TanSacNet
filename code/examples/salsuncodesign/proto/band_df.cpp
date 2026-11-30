@@ -616,6 +616,9 @@ void stage(const blk_t Yin[NBLK], blk_t Yout[NBLK], const float prm[NPRM], const
 extern "C" void salsun2d_band_df(hls::burst_maxi<float> src, const float *prm, const estdf::wraw_t *wmem,
                                  const estdf::braw_t *bmem, const float *lnmem,
                                  const float *stats_in, float *dst, float *stats_out,
+#if QMEM_DDR
+                                 bdf::qword_t *qmem,
+#endif
                                  int first_band, int num_bands)
 {
     // src on a bundle of its own: with dst (writes widened to 128 bits) the
@@ -641,9 +644,14 @@ extern "C" void salsun2d_band_df(hls::burst_maxi<float> src, const float *prm, c
 #pragma HLS BIND_STORAGE variable = B type = ram_t2p impl = uram
 #pragma HLS ALLOCATION function instances = stage limit = 1
 #pragma HLS ALLOCATION function instances = atomExtension limit = 1
-    // the angles of the band for the synthesis (URAM), written by the analysis
+    // the angles of the band for the synthesis, written by the analysis: in
+    // URAM, or in DDR (QMEM_DDR; the URAM of a unit then fits SLR1 too)
+#if QMEM_DDR
+#pragma HLS INTERFACE m_axi port = qmem offset = slave bundle = gmem4 depth = bdf::NQMEM
+#else
     static qword_t qmem[NQMEM];
 #pragma HLS BIND_STORAGE variable = qmem type = ram_t2p impl = uram latency = 3
+#endif
     // the small parameters, read once (the tasks of a dataflow region
     // cannot share their memory interface)
     float prmL[NPRM], prmL2[NPRM];

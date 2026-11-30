@@ -256,5 +256,34 @@ output bit by bit, 60 frames take 0.051 s per frame with `build_fhd3_sh.sh`
 including MATLAB (0.077 s before; 0.058 s with `build_fhd3_w033.sh`): the
 time of the kernels, about 0.050 s.
 
+With the angles in DDR again (`-DQMEM_DDR=1`: the `qmem` argument after
+`stats_out`, which `salsun2d_band_df_mex` detects) and the weights and the
+skip FIFOs of the estimator in block RAM (`-DEST_W_BRAM`), a unit takes
+about 100 URAM instead of 265, so that bands of 41 block rows fit (7 bands
+per frame instead of 9 of 31). `build_fhd3_qd.sh` (three units,
+`band_df_3cu_qd.cfg`) runs at 300 MHz; on the card the output is that of
+the fixed-point model (MSE of the test frames 3.666e-6 with the R3 W1/3
+network of 1600 epochs, 0.9999 times that of the model), in 0.0488 s per
+frame including MATLAB (`build_fhd3_sh.sh` measured alike: 0.0508 s), with
+64.7 W of board power under load: 3.16 J per frame (3.29 J).
+
+What did not route, or did not synthesize (Vitis 2024.1):
+
+- Four units. With the URAM of a unit below the 128 of SLR1, the block
+  RAM of SLR1 overflowed first (the shell takes about 164 RAMB18 there);
+  narrower ports for the small parameters (`max_widen_bitwidth=32`: 2
+  RAMB18 instead of 30), the skip FIFOs and the angle words in URAM and
+  the FIFOs of the FC outputs in LUTRAM brought a unit to 475 RAMB18 by
+  the HLS, but the unit in SLR1 did not route (congestion level 7, beside
+  the shell) with any placement tried.
+- The IDCT of a band during the DCT of the next one, and the transfers of
+  the tiles of the rotations during the rotations, with three units:
+  routing failed at the ports of the band buffers A and B (URAM, 512 bits,
+  both ports busy at once), 427 to 99645 overlapping nodes with four
+  placements for the first overlap alone, about 15 k to 283 k with both.
+- Vitis HLS crashed (segmentation fault in the loop flatten cost model)
+  with the second overlap and some choices of URAM for the FIFOs, and with
+  LUTRAM bindings of the buffers of the rotations or of the AXI ports.
+
 `tb_band_fhd.cpp` and `tb_band_split.cpp` are not yet updated to these
 estimators.
