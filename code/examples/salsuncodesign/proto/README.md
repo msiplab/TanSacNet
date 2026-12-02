@@ -275,12 +275,20 @@ What did not route, or did not synthesize (Vitis 2024.1):
   RAMB18 instead of 30), the skip FIFOs and the angle words in URAM and
   the FIFOs of the FC outputs in LUTRAM brought a unit to 475 RAMB18 by
   the HLS, but the unit in SLR1 did not route (congestion level 7, beside
-  the shell) with any placement tried.
+  the shell) with any placement tried. A smaller unit for SLR1 does not
+  fit either by the HLS: with 12 instead of 24 inputs per lane of the FC
+  (half the throughput of the estimator) and 3 instead of 5 columns per
+  rotation, the LUT fall only 16 % (232 k to 195 k) and the block RAM
+  rises to about 660 RAMB18 after Vivado, above the about 604 free in SLR1.
 - The IDCT of a band during the DCT of the next one, and the transfers of
   the tiles of the rotations during the rotations, with three units:
   routing failed at the ports of the band buffers A and B (URAM, 512 bits,
   both ports busy at once), 427 to 99645 overlapping nodes with four
   placements for the first overlap alone, about 15 k to 283 k with both.
+  The first overlap added to the three units above, without any of the
+  changes made for four units, failed likewise (peak congestion 98 %,
+  about 64 k overlapping nodes left, at A of one unit and the FC of
+  another).
 - Vitis HLS crashed (segmentation fault in the loop flatten cost model)
   with the second overlap and some choices of URAM for the FIFOs, and with
   LUTRAM bindings of the buffers of the rotations or of the AXI ports.
