@@ -69,13 +69,45 @@ classdef lsunIntermediateRotation2dLayerTestCase < matlab.unittest.TestCase
             testCase.verifyEqual(actualMode,expctdMode);
             testCase.verifyEqual(actualDescription,expctdDescription);
         end
+
+        function testConstructorWithDeviceAndDType(testCase, stride, usegpu, datatype)
+            
+            % Expected values
+            expctdName = 'Vn~';
+            expctdMode = 'Synthesis';
+     
+            device_ = ["cpu", "cuda"];
+            expctdDevice = device_(usegpu+1);
+            expctdDType = datatype;
+            
+            % Instantiation of target class
+            import tansacnet.lsun.*
+            layer = lsunIntermediateRotation2dLayer(...
+                'Stride',stride,...
+                'Name',expctdName,...
+                'Device',expctdDevice,...
+                'DType',expctdDType);
+            
+            % Actual values
+            actualName = layer.Name;
+            actualMode = layer.Mode;
+            actualDevice = layer.Device;
+            actualDType = layer.DType;
+
+            % Evaluation
+            testCase.verifyEqual(actualName,expctdName);
+            testCase.verifyEqual(actualMode,expctdMode);
+            testCase.verifyEqual(actualDevice,expctdDevice);
+            testCase.verifyEqual(actualDType,expctdDType);  
+            
+        end
         
         function testPredictGrayscale(testCase, ...
                 usegpu, stride, nrows, ncols, mus, datatype)
 
-            if usegpu && gpuDeviceCount == 0
-                warning('No GPU device was detected.')
-                return;
+            if usegpu
+                testCase.assumeTrue(tansacnet.utility.isGpuAvailable(datatype), ...
+                    'No GPU device supporting '+string(datatype)+' was detected.')
             end
 
             import matlab.unittest.constraints.IsEqualTo
@@ -129,19 +161,95 @@ classdef lsunIntermediateRotation2dLayerTestCase < matlab.unittest.TestCase
                 IsEqualTo(expctdZ,'Within',tolObj));
             
         end
+
+        function testPredictGrayscaleWithDeviceAndDType(testCase, ...
+                usegpu, stride, nrows, ncols, mus, datatype)
+
+            if usegpu
+                testCase.assumeTrue(tansacnet.utility.isGpuAvailable(datatype), ...
+                    'No GPU device supporting '+string(datatype)+' was detected.')
+            end
+            
+            import matlab.unittest.constraints.IsEqualTo
+            import matlab.unittest.constraints.AbsoluteTolerance
+            tolObj = AbsoluteTolerance(1e-6,single(1e-6));
+
+            device_ = ["cpu", "cuda"];      
+            expctdDevice = device_(usegpu+1);
+            expctdDType = datatype;      
+            
+            % Parameters
+            %nrows_ = 2;
+            %ncols_ = 2;
+            nSamples = 8;
+            nChsTotal = prod(stride);
+            % nDecs x nRows x nCols x nSamples
+            %X = randn(nrows,ncols,nDecs,nSamples,datatype);
+            X = randn(nChsTotal,nrows,ncols,nSamples,datatype);
+            if usegpu
+                X = gpuArray(X);
+            end
+            
+            % Expected values
+            % nChs x nRows x nCols x nSamples
+            ps = ceil(nChsTotal/2);
+            pa = floor(nChsTotal/2);
+            UnT = repmat(mus*eye(pa,datatype),[1 1 nrows*ncols]);
+            Y = X; %permute(X,[3 1 2 4]);
+            Ya = reshape(Y(ps+1:ps+pa,:,:,:),pa,nrows*ncols,nSamples);
+            Za = zeros(size(Ya),'like',Ya);
+            for iSample=1:nSamples
+                for iblk = 1:(nrows*ncols)
+                    Za(:,iblk,iSample) = UnT(:,:,iblk)*Ya(:,iblk,iSample);
+                end
+            end
+            Y(ps+1:ps+pa,:,:,:) = reshape(Za,pa,nrows,ncols,nSamples);
+            expctdZ = Y; %ipermute(Y,[3 1 2 4]);
+
+            % Instantiation of target class
+            import tansacnet.lsun.*
+            layer = lsunIntermediateRotation2dLayer(...
+                'Stride',stride,...
+                'NumberOfBlocks',[nrows ncols],...
+                'Name','Vn~',...
+                'Device',expctdDevice,...
+                'DType',expctdDType);
+            
+            % Actual values
+            layer.Mus = mus;
+            actualZ = layer.predict(X);
+            actualDevice = layer.Device;
+            
+            % Evaluation
+            testCase.verifyEqual(actualDevice,expctdDevice);
+            if actualDevice == "cuda"
+                testCase.verifyClass(actualZ,'gpuArray')
+                actualZ = gather(actualZ);
+                expctdZ = gather(expctdZ);
+            end
+            testCase.verifyInstanceOf(actualZ,expctdDType);
+            testCase.verifyThat(actualZ,...
+                IsEqualTo(expctdZ,'Within',tolObj));
+            
+        end
         
         function testPredictGrayscaleWithRandomAngles(testCase, ...
                 usegpu, stride, nrows, ncols, mus, datatype)
 
-            if usegpu && gpuDeviceCount == 0
-                warning('No GPU device was detected.')
-                return;
+            if usegpu
+                testCase.assumeTrue(tansacnet.utility.isGpuAvailable(datatype), ...
+                    'No GPU device supporting '+string(datatype)+' was detected.')
+            end
+            if usegpu
+                device_ = "cuda";
+            else
+                device_ = "cpu";
             end
             import matlab.unittest.constraints.IsEqualTo
             import matlab.unittest.constraints.AbsoluteTolerance
             tolObj = AbsoluteTolerance(1e-6,single(1e-6));
             import tansacnet.utility.*
-            genU = OrthonormalMatrixGenerationSystem();
+            genU = OrthonormalMatrixGenerationSystem('Device','cpu');
             
             % Parameters
             nSamples = 8;
@@ -149,11 +257,7 @@ classdef lsunIntermediateRotation2dLayerTestCase < matlab.unittest.TestCase
             % nChsTotal x nRows x nCols x nSamples
             %X = randn(nrows,ncols,nChsTotal,nSamples,datatype);
             X = randn(nChsTotal,nrows,ncols,nSamples,datatype);
-            angles = randn((nChsTotal-2)*nChsTotal/8,nrows*ncols);
-            if usegpu
-                X = gpuArray(X);
-                angles = gpuArray(angles);
-            end
+            angles = randn((nChsTotal-2)*nChsTotal/8,nrows*ncols);            
 
             % Expected values
             % nChsTotal x nRows x nCols x nSamples
@@ -176,9 +280,15 @@ classdef lsunIntermediateRotation2dLayerTestCase < matlab.unittest.TestCase
             layer = lsunIntermediateRotation2dLayer(...
                 'Stride',stride,...
                 'NumberOfBlocks',[nrows ncols],...
-                'Name','Vn~');
+                'Name','Vn~', ...
+                'Device',device_);
             
             % Actual values
+            if usegpu
+                X = gpuArray(X);
+                angles = gpuArray(angles);
+                mus = gpuArray(mus);
+            end
             layer.Mus = mus;
             layer.Angles = angles;
             actualZ = layer.predict(X);
@@ -198,15 +308,20 @@ classdef lsunIntermediateRotation2dLayerTestCase < matlab.unittest.TestCase
         function testPredictGrayscaleAnalysisMode(testCase, ...
                 usegpu, stride, nrows, ncols, mus, datatype)
 
-            if usegpu && gpuDeviceCount == 0
-                warning('No GPU device was detected.')
-                return;
+            if usegpu
+                testCase.assumeTrue(tansacnet.utility.isGpuAvailable(datatype), ...
+                    'No GPU device supporting '+string(datatype)+' was detected.')
+            end
+            if usegpu
+                device_ = "cuda";
+            else
+                device_ = "cpu";
             end
             import matlab.unittest.constraints.IsEqualTo
             import matlab.unittest.constraints.AbsoluteTolerance
             tolObj = AbsoluteTolerance(1e-6,single(1e-6));
             import tansacnet.utility.*
-            genU = OrthonormalMatrixGenerationSystem();
+            genU = OrthonormalMatrixGenerationSystem('Device','cpu');
 
             % Parameters
             nSamples = 8;
@@ -215,11 +330,7 @@ classdef lsunIntermediateRotation2dLayerTestCase < matlab.unittest.TestCase
             %X = randn(nrows,ncols,nChsTotal,nSamples,datatype);
             X = randn(nChsTotal,nrows,ncols,nSamples,datatype);
             angles = randn((nChsTotal-2)*nChsTotal/8,nrows*ncols);
-            if usegpu
-                X = gpuArray(X);
-                angles = gpuArray(angles);
-            end
-
+            
             % Expected values
             % nChsTotal x nRows x nCols x nSamples
             ps = ceil(nChsTotal/2);
@@ -245,9 +356,14 @@ classdef lsunIntermediateRotation2dLayerTestCase < matlab.unittest.TestCase
                 'Stride',stride,...
                 'NumberOfBlocks',[nrows ncols],...
                 'Name','Vn',...
-                'Mode','Analysis');
+                'Mode','Analysis', ...
+                'Device',device_);
             
             % Actual values
+            if usegpu
+                X = gpuArray(X);
+                angles = gpuArray(angles);
+            end
             layer.Mus = mus;
             layer.Angles = angles;
             actualZ = layer.predict(X);
@@ -269,34 +385,37 @@ classdef lsunIntermediateRotation2dLayerTestCase < matlab.unittest.TestCase
         function testBackwardGrayscale(testCase, ...
                 usegpu, stride, nrows, ncols, mus, datatype)
             
-            if usegpu && gpuDeviceCount == 0
-                warning('No GPU device was detected.')
-                return;
+            if usegpu
+                testCase.assumeTrue(tansacnet.utility.isGpuAvailable(datatype), ...
+                    'No GPU device supporting '+string(datatype)+' was detected.')
+            end
+            if usegpu
+                device_ = "cuda";
+            else
+                device_ = "cpu";
             end
             import matlab.unittest.constraints.IsEqualTo
             import matlab.unittest.constraints.AbsoluteTolerance
             tolObj = AbsoluteTolerance(1e-4,single(1e-4));
             import tansacnet.utility.*
             genU = OrthonormalMatrixGenerationSystem(...
-                'PartialDifference','on');
+                'PartialDifference','on',...
+                'Device','cpu',...
+                'DType',datatype);
             
             % Parameters
             nSamples = 8;
             nChsTotal = prod(stride);
             nAngles = (nChsTotal-2)*nChsTotal/8;
             angles = zeros(nAngles,nrows*ncols,datatype);
+            mus = cast(mus,datatype);
             
             % nChsTotal x nRows x nCols x nSamples
             %X = randn(nrows,ncols,nChsTotal,nSamples,datatype);            
             %dLdZ = randn(nrows,ncols,nChsTotal,nSamples,datatype);            
             X = randn(nChsTotal,nrows,ncols,nSamples,datatype);
             dLdZ = randn(nChsTotal,nrows,ncols,nSamples,datatype);
-            if usegpu
-                X = gpuArray(X);
-                dLdZ = gpuArray(dLdZ);
-                angles = gpuArray(angles);
-            end
-
+            
             % Expected values
             % nChsTotal x nRows x nCols x nSamples
             ps = ceil(nChsTotal/2);
@@ -333,10 +452,17 @@ classdef lsunIntermediateRotation2dLayerTestCase < matlab.unittest.TestCase
             layer = lsunIntermediateRotation2dLayer(...
                 'Stride',stride,...
                 'NumberOfBlocks',[nrows ncols],...
-                'Name','Vn~');
-            layer.Mus = mus;
+                'Name','Vn~', ...
+                'Device',device_);
             
             % Actual values
+            if usegpu
+                X = gpuArray(X);
+                dLdZ = gpuArray(dLdZ);
+                mus = gpuArray(mus);
+                %angles = gpuArray(angles);
+            end
+            layer.Mus = mus;
             [actualdLdX,actualdLdW] = layer.backward(X,[],dLdZ,[]);
             
             % Evaluation
@@ -356,36 +482,147 @@ classdef lsunIntermediateRotation2dLayerTestCase < matlab.unittest.TestCase
                 IsEqualTo(expctddLdW,'Within',tolObj));                        
         end
 
+        function testBackwardGrayscaleWithDeviceAndDType(testCase, ...
+                usegpu, stride, nrows, ncols, mus, datatype)
+            
+            if usegpu
+                testCase.assumeTrue(tansacnet.utility.isGpuAvailable(datatype), ...
+                    'No GPU device supporting '+string(datatype)+' was detected.')
+            end
+
+            device_ = ["cpu", "cuda"];      
+            expctdDevice = device_(usegpu+1);
+            expctdDType = datatype;      
+
+            import matlab.unittest.constraints.IsEqualTo
+            import matlab.unittest.constraints.AbsoluteTolerance
+            tolObj = AbsoluteTolerance(1e-4,single(1e-4));
+            import tansacnet.utility.*
+            genU = OrthonormalMatrixGenerationSystem(...
+                'PartialDifference','on',...
+                'Device','cpu',...
+                'DType',datatype);
+            
+            %nrows_ = 8;
+            %ncols_ = 8;
+
+             % Parameters
+            nSamples = 8;
+            nChsTotal = prod(stride);
+            nAngles = (nChsTotal-2)*nChsTotal/8;
+            angles = zeros(nAngles,nrows*ncols,datatype);
+            mus = cast(mus,datatype);
+            
+            % nChsTotal x nRows x nCols x nSamples
+            %X = randn(nrows,ncols,nChsTotal,nSamples,datatype);            
+            %dLdZ = randn(nrows,ncols,nChsTotal,nSamples,datatype);            
+            X = randn(nChsTotal,nrows,ncols,nSamples,datatype);
+            dLdZ = randn(nChsTotal,nrows,ncols,nSamples,datatype);            
+
+            % Expected values
+            % nChsTotal x nRows x nCols x nSamples
+            ps = ceil(nChsTotal/2);
+            pa = floor(nChsTotal/2);
+            
+            % dLdX = dZdX x dLdZ
+            Un = genU.step(angles,mus,0);
+            adLd_ = dLdZ; %permute(dLdZ,[3 1 2 4]);
+            cdLd_low = reshape(adLd_(ps+1:ps+pa,:,:,:),pa,nrows*ncols,nSamples);
+            for iSample = 1:nSamples
+                for iblk = 1:(nrows*ncols)
+                    cdLd_low(:,iblk,iSample) = Un(:,:,iblk)*cdLd_low(:,iblk,iSample);
+                end
+            end
+            adLd_(ps+1:ps+pa,:,:,:) = reshape(cdLd_low,pa,nrows,ncols,nSamples);
+            expctddLdX = adLd_; %ipermute(adLd_,[3 1 2 4]);           
+            
+            % dLdWi = <dLdZ,(dVdWi)X>
+            expctddLdW = zeros(nAngles,nrows*ncols,datatype);
+            c_low = reshape(X(ps+1:ps+pa,:,:,:),pa,nrows*ncols,nSamples);
+            dldz_low = reshape(dLdZ(ps+1:ps+pa,:,:,:),pa,nrows*ncols,nSamples);
+            for iAngle = 1:nAngles
+                dUn_T = permute(genU.step(angles,mus,iAngle),[2 1 3]);
+                for iblk = 1:(nrows*ncols)
+                    c_low_iblk = squeeze(c_low(:,iblk,:));
+                    c_low_iblk = dUn_T(:,:,iblk)*c_low_iblk;
+                    dldz_iblk = squeeze(dldz_low(:,iblk,:));
+                    expctddLdW(iAngle,iblk) = sum(dldz_iblk.*c_low_iblk,'all');
+                end
+            end
+
+            % Instantiation of target class
+            import tansacnet.lsun.*
+            layer = lsunIntermediateRotation2dLayer(...
+                'Stride',stride,...
+                'NumberOfBlocks',[nrows ncols],...
+                'Name','Vn~',...
+                'Device',expctdDevice,...
+                'DType',expctdDType);            
+            %expctdZ = layer.predict(X);
+            
+            % Actual values
+            if usegpu
+                X = gpuArray(X);
+                dLdZ = gpuArray(dLdZ);
+                mus = gpuArray(mus);
+                %angles = gpuArray(angles);
+            end
+            layer.Mus = mus;
+            [actualdLdX,actualdLdW] = layer.backward(X,[],dLdZ,[]);
+            actualDevice = layer.Device;
+            
+            % Evaluation
+            testCase.verifyEqual(actualDevice,expctdDevice);
+            if actualDevice == "cuda"
+                testCase.verifyClass(actualdLdX,'gpuArray')
+                actualdLdX = gather(actualdLdX);
+                expctddLdX = gather(expctddLdX);
+                testCase.verifyClass(actualdLdW,'gpuArray')
+                actualdLdW = gather(actualdLdW);
+                expctddLdW = gather(expctddLdW);
+            end
+            testCase.verifyInstanceOf(actualdLdX,expctdDType);
+            testCase.verifyInstanceOf(actualdLdW,expctdDType);
+            testCase.verifyThat(actualdLdX,...
+                IsEqualTo(expctddLdX,'Within',tolObj));
+            testCase.verifyThat(actualdLdW,...
+                IsEqualTo(expctddLdW,'Within',tolObj));
+            
+        end
+
         function testBackwardGrayscaleWithRandomAngles(testCase, ...
                 usegpu, stride, nrows, ncols, mus, datatype)
     
-            if usegpu && gpuDeviceCount == 0
-                warning('No GPU device was detected.')
-                return;
+            if usegpu
+                testCase.assumeTrue(tansacnet.utility.isGpuAvailable(datatype), ...
+                    'No GPU device supporting '+string(datatype)+' was detected.')
+            end
+            if usegpu
+                device_ = "cuda";
+            else
+                device_ = "cpu";
             end
             import matlab.unittest.constraints.IsEqualTo
             import matlab.unittest.constraints.AbsoluteTolerance
             tolObj = AbsoluteTolerance(1e-4,single(1e-4));
             import tansacnet.utility.*
             genU = OrthonormalMatrixGenerationSystem(...
-                'PartialDifference','on');
+                'PartialDifference','on',...
+                'Device','cpu',...
+                'DType',datatype);
             
             % Parameters
             nSamples = 8;
             nChsTotal = prod(stride);
             nAngles = (nChsTotal-2)*nChsTotal/8;
-            angles = randn((nChsTotal-2)*nChsTotal/8,nrows*ncols);
+            angles = randn((nChsTotal-2)*nChsTotal/8,nrows*ncols,datatype);
+            mus = cast(mus,datatype);
                  
             % nChsTotal x nRows x nCols x nSamples
             %X = randn(nrows,ncols,nChsTotal,nSamples,datatype);            
             %dLdZ = randn(nrows,ncols,nChsTotal,nSamples,datatype);
             X = randn(nChsTotal,nrows,ncols,nSamples,datatype);            
-            dLdZ = randn(nChsTotal,nrows,ncols,nSamples,datatype);            
-            if usegpu
-                X = gpuArray(X);
-                dLdZ = gpuArray(dLdZ);
-                angles = gpuArray(angles);
-            end
+            dLdZ = randn(nChsTotal,nrows,ncols,nSamples,datatype); 
 
             % Expected values
             % nChsTotal x nRows x nCols x nSamples
@@ -423,11 +660,19 @@ classdef lsunIntermediateRotation2dLayerTestCase < matlab.unittest.TestCase
             layer = lsunIntermediateRotation2dLayer(...
                 'Stride',stride,...
                 'NumberOfBlocks',[nrows ncols],...
-                'Name','Vn~');
-            layer.Mus = mus;
-            layer.Angles = angles;
+                'Name','Vn~', ...
+                'Device',device_);
+            
             
             % Actual values
+            if usegpu
+                X = gpuArray(X);
+                dLdZ = gpuArray(dLdZ);
+                angles = gpuArray(angles);
+                mus = gpuArray(mus);
+            end
+            layer.Mus = mus;
+            layer.Angles = angles;
             [actualdLdX,actualdLdW] = layer.backward(X,[],dLdZ,[]);
             
             % Evaluation
@@ -450,33 +695,36 @@ classdef lsunIntermediateRotation2dLayerTestCase < matlab.unittest.TestCase
         function testBackwardGrayscaleAnalysisMode(testCase, ...
                 usegpu, stride, nrows, ncols, mus, datatype)
 
-            if usegpu && gpuDeviceCount == 0
-                warning('No GPU device was detected.')
-                return;
+            if usegpu
+                testCase.assumeTrue(tansacnet.utility.isGpuAvailable(datatype), ...
+                    'No GPU device supporting '+string(datatype)+' was detected.')
+            end
+            if usegpu
+                device_ = "cuda";
+            else
+                device_ = "cpu";
             end
             import matlab.unittest.constraints.IsEqualTo
             import matlab.unittest.constraints.AbsoluteTolerance
             tolObj = AbsoluteTolerance(1e-4,single(1e-4));
             import tansacnet.utility.*
             genU = OrthonormalMatrixGenerationSystem(...
-                'PartialDifference','on');
+                'PartialDifference','on',...
+                'Device','cpu',...
+                'DType',datatype);
             
             % Parameters
             nSamples = 8;
             nChsTotal = prod(stride);
             nAngles = (nChsTotal-2)*nChsTotal/8;
-            angles = randn((nChsTotal-2)*nChsTotal/8,nrows*ncols);
+            angles = randn((nChsTotal-2)*nChsTotal/8,nrows*ncols,datatype);
+            mus = cast(mus,datatype);
             
             % nChsTotal x nRows x nCols xnSamples
             %X = randn(nrows,ncols,nChsTotal,nSamples,datatype);
             %dLdZ = randn(nrows,ncols,nChsTotal,nSamples,datatype);
             X = randn(nChsTotal,nrows,ncols,nSamples,datatype);
-            dLdZ = randn(nChsTotal,nrows,ncols,nSamples,datatype);
-            if usegpu
-                X = gpuArray(X);
-                dLdZ = gpuArray(dLdZ);
-                angles = gpuArray(angles);
-            end
+            dLdZ = randn(nChsTotal,nrows,ncols,nSamples,datatype);            
 
             % Expected values
             % nChsTotal x nRows x nCols x nSamples
@@ -516,12 +764,19 @@ classdef lsunIntermediateRotation2dLayerTestCase < matlab.unittest.TestCase
                 'Stride',stride,...
                 'NumberOfBlocks',[nrows ncols],...
                 'Name','Vn',...
-                'Mode','Analysis');
-            layer.Mus = mus;
-            layer.Angles = angles;
+                'Mode','Analysis',...
+                'Device',device_);
             %expctdZ = layer.predict(X);
             
             % Actual values
+            if usegpu
+                X = gpuArray(X);
+                dLdZ = gpuArray(dLdZ);
+                angles = gpuArray(angles);
+                mus = gpuArray(mus);
+            end
+            layer.Mus = mus;
+            layer.Angles = angles;
             [actualdLdX,actualdLdW] = layer.backward(X,[],dLdZ,[]);
             
             % Evaluation
@@ -539,6 +794,29 @@ classdef lsunIntermediateRotation2dLayerTestCase < matlab.unittest.TestCase
                 IsEqualTo(expctddLdX,'Within',tolObj));
             testCase.verifyThat(actualdLdW,...
                 IsEqualTo(expctddLdW,'Within',tolObj));
+        end
+
+
+        function testPredictInvalidMode(testCase, stride)
+
+            % Parameters
+            nrows_ = 2;
+            ncols_ = 2;
+            nSamples = 1;
+            nChsTotal = prod(stride);
+            X = zeros(nChsTotal,nrows_,ncols_,nSamples);
+
+            % Instantiation of target class
+            import tansacnet.lsun.*
+            layer = lsunIntermediateRotation2dLayer(...
+                'Stride',stride,...
+                'NumberOfBlocks',[nrows_ ncols_],...
+                'Mode','InvalidMode',...
+                'Device','cpu');
+
+            % Evaluation
+            testCase.verifyError(@() layer.predict(X),...
+                'LsunLayer:InvalidMode');
         end
 
     end

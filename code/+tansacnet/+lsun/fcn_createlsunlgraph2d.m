@@ -2,6 +2,18 @@ function lsunLgraph = ...
     fcn_createlsunlgraph2d(lsunLgraph,varargin)
 %FCN_CREATELSUNLGRAPHS2D
 %
+%   'LegacyNumberOfBlocks' (default: false)
+%
+%   The number of blocks given to the rotation layers of tree level n is
+%   InputSize./(Stride.^n). Up to the release of November 2026, the value
+%   of level 1, InputSize./Stride, was given to all the levels, so that
+%   for NumberOfLevels > 1 the layers of level n > 1 had extra parameters,
+%   'Termination' did not work properly and the backward functions of the
+%   intermediate rotation layers threw errors. Set 'LegacyNumberOfBlocks'
+%   to true only for reproducing such networks, e.g., for loading design
+%   parameters saved with them. It makes no difference for
+%   NumberOfLevels = 1.
+%
 % Requirements: MATLAB R2022a
 %
 % Copyright (c) 2022-2024, Shogo MURAMATSU
@@ -30,6 +42,16 @@ addParameter(p,'NumberOfVanishingMoments',[1 1]);
 addParameter(p,'Mode','Whole');
 addParameter(p,'Prefix','');
 addParameter(p,'AppendInOutLayers',true);
+addParameter(p,'BoundaryOperation','Circular');
+addParameter(p,'LegacyNumberOfBlocks',false);
+%
+if canUseGPU
+    addParameter(p,'Device','cuda');
+else
+    addParameter(p,'Device','cpu');
+end
+addParameter(p,'DType','single');
+%
 parse(p,varargin{:})
 
 % Layer constructor function goes here.
@@ -38,6 +60,10 @@ inputSize = [p.Results.InputSize nComponents];
 stride = p.Results.Stride;
 ovlpFactor = p.Results.OverlappingFactor;
 nLevels = p.Results.NumberOfLevels;
+%
+device = p.Results.Device;
+dtype = p.Results.DType;
+%
 noDcLeakage = p.Results.NumberOfVanishingMoments;
 if isscalar(noDcLeakage)
     noDcLeakage = [1 1]*noDcLeakage; 
@@ -45,6 +71,21 @@ end
 mode = p.Results.Mode;
 prefix = p.Results.Prefix;
 isapndinout = p.Results.AppendInOutLayers;
+isLegacyNumberOfBlocks = p.Results.LegacyNumberOfBlocks;
+
+% Boundary operation of the odd-order intermediate rotation layers,
+% i.e., those right after the shift of the difference channels.
+% 'Termination' fixes their rotation matrices of the boundary blocks to -I
+% so that no coefficients wrap around to the opposite boundary.
+% The even-order layers are always 'Circular'.
+boundaryOperation = p.Results.BoundaryOperation;
+if ~any(strcmp(boundaryOperation,{'Circular','Termination'}))
+    throw(MException('LsunLayer:InvalidBoundaryOperation',...
+        '%s : BoundaryOperation should be either of Circular or Termination',...
+        boundaryOperation))
+end
+boundaryOptsH = {'BoundaryOperation',boundaryOperation,'Direction','Horizontal'};
+boundaryOptsV = {'BoundaryOperation',boundaryOperation,'Direction','Vertical'};
 
 if strcmp(mode,'Whole')
     isAnalyzer = true;
@@ -74,9 +115,14 @@ if ~all(mod(ovlpFactor,2))
 end
 
 %%
-nBlocks = inputSize(1:2)./stride;
-if any(mod(nBlocks,1))
-    error('[%d %d] : Input size should be multiple of stride.')
+if isLegacyNumberOfBlocks
+    nLevelsToCheck = 1;
+else
+    nLevelsToCheck = nLevels;
+end
+if any(mod(inputSize(1:2)./(stride.^nLevelsToCheck),1))
+    error('[%d %d] : Input size should be multiple of stride^%d.',...
+        inputSize(1),inputSize(2),nLevelsToCheck)
 end
 
 %%
@@ -87,6 +133,13 @@ synthesisLayers = cell(nLevels,nComponents);
 for iLv = 1:nLevels
     strLv = sprintf('Lv%0d_',iLv);
     
+    % Number of blocks of the level
+    if isLegacyNumberOfBlocks
+        nBlocks = inputSize(1:2)./stride; % The same as level 1
+    else
+        nBlocks = inputSize(1:2)./(stride.^iLv);
+    end
+    
     % Initial blocks
     blockDctLayers{iLv} = lsunBlockDct2dLayer('Name',[prefix strLv 'E0'],...
         'Stride',stride,...
@@ -96,7 +149,9 @@ for iLv = 1:nLevels
         analysisLayers{iLv,iCmp} = [ analysisLayers{iLv,iCmp}
             lsunInitialRotation2dLayer('Name',[prefix strLv strCmp 'V0'],...
             'NumberOfBlocks',nBlocks,'Stride',stride,...
-            'NoDcLeakage',noDcLeakage(1))
+            'NoDcLeakage',noDcLeakage(1),...
+                'Device',device,...
+                'DType',dtype)
             ];
     end
     % Final blocks
@@ -108,7 +163,9 @@ for iLv = 1:nLevels
         synthesisLayers{iLv,iCmp} = [ synthesisLayers{iLv,iCmp}
             lsunFinalRotation2dLayer('Name',[prefix strLv strCmp 'V0~'],...
             'NumberOfBlocks',nBlocks,'Stride',stride,...
-            'NoDcLeakage',noDcLeakage(2))
+            'NoDcLeakage',noDcLeakage(2),...
+                'Device',device,...
+                'DType',dtype)
             ];
     end
     
@@ -131,21 +188,31 @@ for iLv = 1:nLevels
                 lsunAtomExtension2dLayer('Name',[prefix strLv strCmp 'Qh' num2str(iOrderH-1) 'rd'],...
                 'Stride',stride,'Direction','Right','TargetChannels','Difference')
                 lsunIntermediateRotation2dLayer('Name',[prefix strLv strCmp 'Vh' num2str(iOrderH-1)],...
-                'Stride',stride,'NumberOfBlocks',nBlocks,'Mode','Analysis','Mus',-1)
+                'Stride',stride,'NumberOfBlocks',nBlocks,'Mode','Analysis','Mus',-1,...
+                boundaryOptsH{:},...
+                    'Device',device,...
+                    'DType',dtype)
                 lsunAtomExtension2dLayer('Name',[prefix strLv strCmp 'Qh' num2str(iOrderH) 'ls'],...
                 'Stride',stride,'Direction','Left','TargetChannels','Sum')
                 lsunIntermediateRotation2dLayer('Name',[prefix strLv strCmp 'Vh' num2str(iOrderH) ],...
-                'Stride',stride,'NumberOfBlocks',nBlocks,'Mode','Analysis','Mus',-1) % Revised default Mus to -1 on 6 Sept. 2024
+                'Stride',stride,'NumberOfBlocks',nBlocks,'Mode','Analysis','Mus',-1,...
+                    'Device',device,...
+                    'DType',dtype) % Revised default Mus to -1 on 6 Sept. 2024
                 ];
             synthesisLayers{iLv,iCmp} = [ synthesisLayers{iLv,iCmp}
                 lsunAtomExtension2dLayer('Name',[prefix strLv strCmp 'Qh' num2str(iOrderH-1) 'rd~'],...
                 'Stride',stride,'Direction','Left','TargetChannels','Difference')
                 lsunIntermediateRotation2dLayer('Name',[prefix strLv strCmp 'Vh' num2str(iOrderH-1) '~'],...
-                'Stride',stride,'NumberOfBlocks',nBlocks,'Mode','Synthesis','Mus',-1)
+                'Stride',stride,'NumberOfBlocks',nBlocks,'Mode','Synthesis','Mus',-1,...
+                boundaryOptsH{:},...
+                    'Device',device,...
+                    'DType',dtype)
                 lsunAtomExtension2dLayer('Name',[prefix strLv strCmp 'Qh' num2str(iOrderH) 'ls~'],...
                 'Stride',stride,'Direction','Right','TargetChannels','Sum')
                 lsunIntermediateRotation2dLayer('Name',[prefix strLv strCmp 'Vh' num2str(iOrderH) '~'],...
-                'Stride',stride,'NumberOfBlocks',nBlocks,'Mode','Synthesis','Mus',-1) % Revised default Mus to -1 on 6 Sept. 2024
+                'Stride',stride,'NumberOfBlocks',nBlocks,'Mode','Synthesis','Mus',-1,...
+                    'Device',device,...
+                    'DType',dtype) % Revised default Mus to -1 on 6 Sept. 2024
                 ];
         end
         % Atom extension in vertical
@@ -154,21 +221,31 @@ for iLv = 1:nLevels
                 lsunAtomExtension2dLayer('Name',[prefix strLv strCmp 'Qv' num2str(iOrderV-1) 'dd'],...
                 'Stride',stride,'Direction','Down','TargetChannels','Difference')
                 lsunIntermediateRotation2dLayer('Name',[prefix strLv strCmp 'Vv' num2str(iOrderV-1)],...
-                'Stride',stride,'NumberOfBlocks',nBlocks,'Mode','Analysis','Mus',-1)
+                'Stride',stride,'NumberOfBlocks',nBlocks,'Mode','Analysis','Mus',-1,...
+                boundaryOptsV{:},...
+                    'Device',device,...
+                    'DType',dtype)
                 lsunAtomExtension2dLayer('Name',[prefix strLv strCmp 'Qv' num2str(iOrderV) 'us'],...
                 'Stride',stride,'Direction','Up','TargetChannels','Sum')
                 lsunIntermediateRotation2dLayer('Name',[prefix strLv strCmp 'Vv' num2str(iOrderV)],...
-                'Stride',stride,'NumberOfBlocks',nBlocks,'Mode','Analysis','Mus',-1) % Revised default Mus to -1 on 6 Sept. 2024
+                'Stride',stride,'NumberOfBlocks',nBlocks,'Mode','Analysis','Mus',-1,...
+                    'Device',device,...
+                    'DType',dtype) % Revised default Mus to -1 on 6 Sept. 2024
                 ];
             synthesisLayers{iLv,iCmp} = [ synthesisLayers{iLv,iCmp}
                 lsunAtomExtension2dLayer('Name',[prefix strLv strCmp 'Qv' num2str(iOrderV-1) 'dd~'],...
                 'Stride',stride,'Direction','Up','TargetChannels','Difference')
                 lsunIntermediateRotation2dLayer('Name',[prefix strLv strCmp 'Vv' num2str(iOrderV-1) '~'],...
-                'Stride',stride,'NumberOfBlocks',nBlocks,'Mode','Synthesis','Mus',-1)
+                'Stride',stride,'NumberOfBlocks',nBlocks,'Mode','Synthesis','Mus',-1,...
+                boundaryOptsV{:},...
+                    'Device',device,...
+                    'DType',dtype)
                 lsunAtomExtension2dLayer('Name',[prefix strLv strCmp 'Qv' num2str(iOrderV) 'us~'],...
                 'Stride',stride,'Direction','Down','TargetChannels','Sum')
                 lsunIntermediateRotation2dLayer('Name',[prefix strLv strCmp 'Vv' num2str(iOrderV) '~'],...
-                'Stride',stride,'NumberOfBlocks',nBlocks,'Mode','Synthesis','Mus',-1) % Revised default Mus to -1 on 6 Sept. 2024
+                'Stride',stride,'NumberOfBlocks',nBlocks,'Mode','Synthesis','Mus',-1,...
+                    'Device',device,...
+                    'DType',dtype) % Revised default Mus to -1 on 6 Sept. 2024
                 ];
         end
         
