@@ -14,7 +14,7 @@ first if you need a specific CUDA build (see <https://pytorch.org>), then:
 pip install ./code/python
 
 # Or directly from GitHub
-pip install "torch-tansacnet @ git+https://github.com/msiplab/TanSacNet.git@feature/pytorch#subdirectory=code/python"
+pip install "torch-tansacnet @ git+https://github.com/msiplab/TanSacNet.git@v0.3.0#subdirectory=code/python"
 ```
 
 The package is imported as `torch_tansacnet`.

@@ -123,7 +123,7 @@ Its Python (PyTorch) counterpart is the notebook 'code/quickstart.ipynb'.
 The LSUN layers and networks are also available for PyTorch as the package
 `torch_tansacnet` under 'code/python'. It can be installed directly from GitHub by
 
-        pip install "torch-tansacnet @ git+https://github.com/msiplab/TanSacNet.git@feature/pytorch#subdirectory=code/python"
+        pip install "torch-tansacnet @ git+https://github.com/msiplab/TanSacNet.git@v0.3.0#subdirectory=code/python"
 
 See [code/python/README.md](code/python/README.md) for the details.
 

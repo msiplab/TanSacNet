@@ -1,6 +1,6 @@
 # __init__.py
 
-__version__ = "0.3.0.dev0"
+__version__ = "0.3.0"
 
 from .lsunAnalysis1dNetwork import LsunAnalysis1dNetwork
 from .lsunSynthesis1dNetwork import LsunSynthesis1dNetwork
