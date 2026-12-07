@@ -9,7 +9,7 @@ classdef lsunAtomExtension1dLayer < nnet.layer.Layer %#codegen
     %
     % Requirements: MATLAB R2022b
     %
-    % Copyright (c) 2026, Motoyasu SUZUKI and Shogo MURAMATSU
+    % Copyright (c) 2026, Shogo MURAMATSU
     %
     % All rights reserved.
     %
@@ -19,16 +19,16 @@ classdef lsunAtomExtension1dLayer < nnet.layer.Layer %#codegen
     %                Niigata, 950-2181, JAPAN
     %
     % http://msiplab.eng.niigata-u.ac.jp/
-
+    
     properties
         % (Optional) Layer properties.
         Stride
         Direction
         TargetChannels
-
+        
         % Layer properties go here.
     end
-
+    
     methods
         function layer = lsunAtomExtension1dLayer(varargin)
             % (Optional) Create a myLayer.
@@ -39,25 +39,25 @@ classdef lsunAtomExtension1dLayer < nnet.layer.Layer %#codegen
             addParameter(p,'Direction','')
             addParameter(p,'TargetChannels','')
             parse(p,varargin{:})
-
+            
             % Layer constructor function goes here.
             layer.Stride = p.Results.Stride;
             layer.Name = p.Results.Name;
             layer.Direction = p.Results.Direction;
             layer.TargetChannels = p.Results.TargetChannels;
-            nChsTotal = layer.Stride;
-            layer.Description = layer.Direction ...
+            nChsTotal = prod(layer.Stride);
+            layer.Description =  layer.Direction ...
                 + " shift the " ...
                 + lower(layer.TargetChannels) ...
                 + "-channel Coefs. " ...
-                + "(pt,pb) = (" ...
+                + "(ps,pa) = (" ...
                 + ceil(nChsTotal/2) + "," ...
                 + floor(nChsTotal/2) + ")";
-
+            
             layer.Type = '';
-
+            
         end
-
+        
         function Z = predict(layer, X)
             % Forward input data through the layer at prediction time and
             % output the result.
@@ -68,7 +68,7 @@ classdef lsunAtomExtension1dLayer < nnet.layer.Layer %#codegen
             % Outputs:
             %         Z           - Outputs of layer forward function
             %
-
+            
             % Layer forward function for prediction goes here.
             dir = layer.Direction;
             %
@@ -84,15 +84,15 @@ classdef lsunAtomExtension1dLayer < nnet.layer.Layer %#codegen
             %
             Z = layer.atomext_(X,shift);
         end
-
+        
         function dLdX = backward(layer, ~, ~, dLdZ, ~)
-            % (Optional) Backward propagate the derivative of the loss
+            % (Optional) Backward propagate the derivative of the loss  
             % function through the layer.
             %
             % Inputs:
             %         layer             - Layer to backward propagate through
             %         X1, ..., Xn       - Input data
-            %         Z1, ..., Zm       - Outputs of layer forward function
+            %         Z1, ..., Zm       - Outputs of layer forward function            
             %         dLdZ1, ..., dLdZm - Gradients propagated from the next layers
             %         memory            - Memory value from forward function
             % Outputs:
@@ -100,7 +100,7 @@ classdef lsunAtomExtension1dLayer < nnet.layer.Layer %#codegen
             %                             inputs
             %         dLdW1, ..., dLdWk - Derivatives of the loss with respect to each
             %                             learnable parameter
-
+            
             % Layer forward function for prediction goes here.
             dir = layer.Direction;
 
@@ -117,34 +117,35 @@ classdef lsunAtomExtension1dLayer < nnet.layer.Layer %#codegen
             %
             dLdX = layer.atomext_(dLdZ,shift);
         end
-
+        
         function Z = atomext_(layer,X,shift)
-            nChsTotal = layer.Stride;
-            pt = ceil(nChsTotal/2);
-            pb = floor(nChsTotal/2);
-            target = layer.TargetChannels;
+            nChsTotal = prod(layer.Stride);
+            ps = ceil(nChsTotal/2);
+            pa = floor(nChsTotal/2);
+            target = layer.TargetChannels;            
             %
             % Block butterfly
-            Xt = X(1:pt,:,:,:);
-            Xb = X(pt+1:pt+pb,:,:,:);
-            Yt =  bsxfun(@plus,Xt,Xb);
-            Yb =  bsxfun(@minus,Xt,Xb);
+            Xs = X(1:ps,:,:,:);
+            Xa = X(ps+1:ps+pa,:,:,:);
+            Ys =  bsxfun(@plus,Xs,Xa);
+            Ya =  bsxfun(@minus,Xs,Xa);
             % Block circular shift
             if strcmp(target,'Difference')
-                Yb = circshift(Yb,shift);
+                Ya = circshift(Ya,shift);
             elseif strcmp(target,'Sum')
-                Yt = circshift(Yt,shift);
+                Ys = circshift(Ys,shift);
             else
                 throw(MException('LsunLayer:InvalidTargetChannels',...
                     '%s : TaregetChannels should be either of Sum or Difference',...
                     layer.TargetChannels))
             end
             % Block butterfly
-            Y =  cat(1,bsxfun(@plus,Yt,Yb),bsxfun(@minus,Yt,Yb));
+            Y =  cat(1,bsxfun(@plus,Ys,Ya),bsxfun(@minus,Ys,Ya));
             % Output
-            Z = 0.5*Y;
+            Z = 0.5*Y; %ipermute(Y,[3 1 2 4])/2.0;
         end
-
+        
     end
 
 end
+

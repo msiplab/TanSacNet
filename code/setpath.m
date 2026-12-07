@@ -15,12 +15,15 @@
 %
 isMexCodesAvailable = true;
 
-if  exist('./+tansacnet/','dir') == 7
+% The folder of this file is the root, so that setpath works from any
+% current folder (e.g., when the package is installed as an add-on)
+rootdir = fileparts(mfilename('fullpath'));
+if  exist(fullfile(rootdir,'+tansacnet'),'dir') == 7
     envname = 'TANSACNET_ROOT';
     if strcmp(getenv(envname),'')
-        setenv(envname,pwd)
+        setenv(envname,rootdir)
     end
-    addpath(fullfile(getenv(envname),'.'))
+    addpath(getenv(envname))
     %
     sdirmexcodes = fullfile(getenv(envname),'mexcodes');
     if isMexCodesAvailable && exist(sdirmexcodes,"dir")
@@ -29,6 +32,5 @@ if  exist('./+tansacnet/','dir') == 7
         rmpath(sdirmexcodes)
     end
 else
-    error(['Move to the root directory of TanSacNet Package ' ...
-           'before executing setpath.']);
+    error(['The folder +tansacnet is not found in ' rootdir '.']);
 end
