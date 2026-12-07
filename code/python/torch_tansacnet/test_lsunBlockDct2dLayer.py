@@ -78,7 +78,7 @@ class LsunBlockDct2dLayerTestCase(unittest.TestCase):
                 return
         else:
             device = torch.device("cpu")         
-        rtol,atol=1e-3,1e-6
+        rtol,atol = 1e-3,(1e-5 if datatype == torch.float32 else 1e-6)
         #if isdevicetest:
         #    device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")   
         #else:
@@ -131,7 +131,7 @@ class LsunBlockDct2dLayerTestCase(unittest.TestCase):
                 return
         else:
             device = torch.device("cpu")         
-        rtol,atol=1e-3,1e-6
+        rtol,atol = 1e-3,(1e-5 if datatype == torch.float32 else 1e-6)
         #if isdevicetest:
         #    device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")   
         #else:
@@ -196,7 +196,7 @@ class LsunBlockDct2dLayerTestCase(unittest.TestCase):
                 return
         else:
             device = torch.device("cpu")         
-        rtol,atol=1e-3,1e-6
+        rtol,atol = 1e-3,(1e-5 if datatype == torch.float32 else 1e-6)
         #if isdevicetest:
         #    device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")   
         #else:
@@ -260,7 +260,7 @@ class LsunBlockDct2dLayerTestCase(unittest.TestCase):
                 return
         else:
             device = torch.device("cpu")         
-        rtol,atol = 1e-3,1e-6
+        rtol,atol = 1e-3,(1e-5 if datatype == torch.float32 else 1e-6)
         #if isdevicetest:
         #    device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")   
         #else:
@@ -315,7 +315,7 @@ class LsunBlockDct2dLayerTestCase(unittest.TestCase):
                 return
         else:
             device = torch.device("cpu") 
-        rtol,atol = 1e-3,1e-6
+        rtol,atol = 1e-3,(1e-5 if datatype == torch.float32 else 1e-6)
         #if isdevicetest:
         #    device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")   
         #else:

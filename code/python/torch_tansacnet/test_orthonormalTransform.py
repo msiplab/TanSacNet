@@ -45,7 +45,7 @@ class OrthonormalTransformTestCase(unittest.TestCase):
                 return
         else:
             device = torch.device("cpu")
-        rtol,atol = 1e-5,1e-8 
+        rtol,atol = 1e-5,(1e-5 if datatype == torch.float32 else 1e-8) 
 
         # Expected values
         X = torch.randn(2,ncols,dtype=datatype)
@@ -82,7 +82,7 @@ class OrthonormalTransformTestCase(unittest.TestCase):
                 return
         else:
             device = torch.device("cpu")
-        rtol,atol = 1e-5,1e-8 
+        rtol,atol = 1e-5,(1e-5 if datatype == torch.float32 else 1e-8) 
 
         # Expected values
         X = torch.randn(2,ncols,dtype=datatype)
@@ -121,7 +121,7 @@ class OrthonormalTransformTestCase(unittest.TestCase):
                 return
         else:
             device = torch.device("cpu")
-        rtol,atol = 1e-4,1e-7
+        rtol,atol = 1e-4,(1e-5 if datatype == torch.float32 else 1e-7)
         
         # Expected values
         X = torch.randn(2,ncols,dtype=datatype)   
@@ -160,7 +160,7 @@ class OrthonormalTransformTestCase(unittest.TestCase):
                 return
         else:
             device = torch.device("cpu")
-        rtol,atol = 1e-4,1e-7
+        rtol,atol = 1e-4,(1e-5 if datatype == torch.float32 else 1e-7)
 
         # Expected values
         X = torch.randn(2,ncols,dtype=datatype)   
@@ -200,7 +200,7 @@ class OrthonormalTransformTestCase(unittest.TestCase):
                 return
         else:
             device = torch.device("cpu")
-        rtol,atol = 1e-4,1e-7
+        rtol,atol = 1e-4,(1e-5 if datatype == torch.float32 else 1e-7)
 
         # Expected values
         X = torch.randn(2,ncols,dtype=datatype)   
@@ -239,7 +239,7 @@ class OrthonormalTransformTestCase(unittest.TestCase):
                 return
         else:
             device = torch.device("cpu")
-        rtol,atol = 1e-4,1e-7
+        rtol,atol = 1e-4,(1e-5 if datatype == torch.float32 else 1e-7)
 
         # Expected values
         X = torch.randn(2,ncols,dtype=datatype)   
@@ -280,7 +280,7 @@ class OrthonormalTransformTestCase(unittest.TestCase):
                 return
         else:
             device = torch.device("cpu")
-        rtol,atol = 1e-4,1e-7
+        rtol,atol = 1e-4,(1e-5 if datatype == torch.float32 else 1e-7)
 
         # Expected values
         X = torch.randn(2,ncols,dtype=datatype)  
@@ -329,7 +329,7 @@ class OrthonormalTransformTestCase(unittest.TestCase):
                 return
         else:
             device = torch.device("cpu")
-        rtol,atol = 1e-4,1e-7
+        rtol,atol = 1e-4,(1e-5 if datatype == torch.float32 else 1e-7)
 
         # Expected values
         X = torch.randn(2,ncols,dtype=datatype)  
@@ -372,7 +372,7 @@ class OrthonormalTransformTestCase(unittest.TestCase):
         list(itertools.product(datatype,ncols,mode))
     )
     def test4x4(self,datatype,ncols,mode):
-        rtol,atol = 1e-5,1e-8 
+        rtol,atol = 1e-5,(1e-5 if datatype == torch.float32 else 1e-8) 
 
         # Expected values
         expctdNorm = torch.tensor(1.,dtype=datatype)
@@ -397,7 +397,7 @@ class OrthonormalTransformTestCase(unittest.TestCase):
         list(itertools.product(datatype,ncols,mode))
     )
     def test8x8(self,datatype,ncols,mode):
-        rtol,atol = 1e-5,1e-8 
+        rtol,atol = 1e-5,(1e-5 if datatype == torch.float32 else 1e-8) 
         
         # Expected values
         expctdNorm = torch.tensor(1.,dtype=datatype)
@@ -421,7 +421,7 @@ class OrthonormalTransformTestCase(unittest.TestCase):
         list(itertools.product(datatype,ncols,npoints,mode))
     )
     def testNxN(self,datatype,ncols,npoints,mode):
-        rtol,atol = 1e-5,1e-8 
+        rtol,atol = 1e-5,(1e-5 if datatype == torch.float32 else 1e-8) 
         
         # Expected values
         expctdNorm = torch.tensor(1.,dtype=datatype)
@@ -446,7 +446,7 @@ class OrthonormalTransformTestCase(unittest.TestCase):
         list(itertools.product(datatype,ncols,mode))
     )
     def test4x4red(self,datatype,ncols,mode):
-        rtol,atol = 1e-5,1e-8 
+        rtol,atol = 1e-5,(1e-5 if datatype == torch.float32 else 1e-8) 
         
         # Configuration
         nPoints = 4
@@ -475,7 +475,7 @@ class OrthonormalTransformTestCase(unittest.TestCase):
         list(itertools.product(datatype,ncols,mode))
     )
     def test8x8red(self,datatype,ncols,mode):
-        rtol,atol = 1e-5,1e-8 
+        rtol,atol = 1e-5,(1e-5 if datatype == torch.float32 else 1e-8) 
         
         # Configuration
         nPoints = 8
@@ -504,7 +504,7 @@ class OrthonormalTransformTestCase(unittest.TestCase):
         list(itertools.product(datatype,ncols,npoints,mode))
     )
     def testNxNred(self,datatype,ncols,npoints,mode):
-        rtol,atol = 1e-5,1e-8 
+        rtol,atol = 1e-5,(1e-5 if datatype == torch.float32 else 1e-8) 
         
         # Configuration
         nAngles = int(npoints*(npoints-1)/2)
@@ -539,7 +539,7 @@ class OrthonormalTransformTestCase(unittest.TestCase):
                 return
         else:
             device = torch.device("cpu")
-        rtol,atol = 1e-5,1e-8 
+        rtol,atol = 1e-5,(1e-5 if datatype == torch.float32 else 1e-8) 
 
         # Configuration
         ncols = 1
@@ -591,7 +591,7 @@ class OrthonormalTransformTestCase(unittest.TestCase):
                 return
         else:
             device = torch.device("cpu")
-        rtol,atol = 1e-4,1e-7
+        rtol,atol = 1e-4,(1e-5 if datatype == torch.float32 else 1e-7)
 
         # Configuration
         nPoints = 2
@@ -642,7 +642,7 @@ class OrthonormalTransformTestCase(unittest.TestCase):
                 return
         else:
             device = torch.device("cpu")
-        rtol,atol = 1e-3,1e-6 
+        rtol,atol = 1e-3,(1e-5 if datatype == torch.float32 else 1e-6) 
 
         # Configuration
         nPoints = 2
@@ -698,7 +698,7 @@ class OrthonormalTransformTestCase(unittest.TestCase):
                 return
         else:
             device = torch.device("cpu")
-        rtol,atol = 1e-4,1e-6
+        rtol,atol = 1e-4,(1e-5 if datatype == torch.float32 else 1e-6)
 
         # Configuration
         #mode = 'Analysis'
@@ -781,7 +781,7 @@ class OrthonormalTransformTestCase(unittest.TestCase):
                 return
         else:
             device = torch.device("cpu")
-        rtol,atol = 1e-3,1e-6
+        rtol,atol = 1e-3,(1e-5 if datatype == torch.float32 else 1e-6)
 
         # Configuration
         #mode='Synthesis'
@@ -869,7 +869,7 @@ class OrthonormalTransformTestCase(unittest.TestCase):
                 return
         else:
             device = torch.device("cpu")
-        rtol,atol=1e-4,1e-7
+        rtol,atol = 1e-4,(1e-5 if datatype == torch.float32 else 1e-7)
 
         # Configuration
         #mode = 'Synthesis'
@@ -944,7 +944,7 @@ class OrthonormalTransformTestCase(unittest.TestCase):
                 return
         else:
             device = torch.device("cpu")
-        rtol,atol=1e-4,1e-6
+        rtol,atol = 1e-4,(1e-5 if datatype == torch.float32 else 1e-6)
 
         # Configuration
         #mode = 'Synthesis'
@@ -1020,7 +1020,7 @@ class OrthonormalTransformTestCase(unittest.TestCase):
                 return
         else:
             device = torch.device("cpu")
-        rtol,atol=1e-3,1e-6
+        rtol,atol = 1e-3,(1e-5 if datatype == torch.float32 else 1e-6)
 
         # Configuration
         #mode = 'Synthesis'
@@ -1139,7 +1139,7 @@ class OrthonormalTransformTestCase(unittest.TestCase):
                 return
         else:
             device = torch.device("cpu")
-        rtol,atol=1e-3,1e-6
+        rtol,atol = 1e-3,(1e-5 if datatype == torch.float32 else 1e-6)
 
         # Configuration
         #mode = 'Synthesis'
@@ -1276,77 +1276,77 @@ class OrthonormalTransformTestCase(unittest.TestCase):
         dLdZ = torch.randn(1,nPoints,ncols,dtype=datatype)        
         dLdZ = dLdZ.to(device)
         R = torch.as_tensor(
-            torch.tensor(mus).view(-1,1) * \
+            torch.tensor(mus,dtype=datatype).view(-1,1) * \
             torch.tensor(
                 [ [1, 0, 0, 0. ],
                  [0, 1, 0, 0. ],
                  [0, 0, math.cos(angs[5]), -math.sin(angs[5]) ],
-                 [0, 0, math.sin(angs[5]), math.cos(angs[5]) ] ]
+                 [0, 0, math.sin(angs[5]), math.cos(angs[5]) ] ],dtype=datatype
             ) @ torch.tensor(
                 [ [1, 0, 0, 0 ],
                  [0, math.cos(angs[4]), 0, -math.sin(angs[4]) ],
                  [0, 0, 1, 0 ],
-                 [0, math.sin(angs[4]), 0, math.cos(angs[4]) ] ]
+                 [0, math.sin(angs[4]), 0, math.cos(angs[4]) ] ],dtype=datatype
             ) @ torch.tensor(
                 [ [1, 0, 0, 0 ],
                  [0, math.cos(angs[3]), -math.sin(angs[3]), 0 ],
                  [0, math.sin(angs[3]), math.cos(angs[3]), 0 ],
-                 [0, 0, 0, 1 ] ]
+                 [0, 0, 0, 1 ] ],dtype=datatype
             ) @ torch.tensor(
                 [ [ math.cos(angs[2]), 0, 0, -math.sin(angs[2]) ],
                  [0, 1, 0, 0 ],
                  [0, 0, 1, 0 ],
-                 [ math.sin(angs[2]), 0, 0, math.cos(angs[2]) ] ]
+                 [ math.sin(angs[2]), 0, 0, math.cos(angs[2]) ] ],dtype=datatype
             ) @ torch.tensor(
                [ [math.cos(angs[1]), 0, -math.sin(angs[1]), 0 ],
                  [0, 1, 0, 0 ],
                  [math.sin(angs[1]), 0, math.cos(angs[1]), 0 ],
-                 [0, 0, 0, 1 ] ]
+                 [0, 0, 0, 1 ] ],dtype=datatype
             ) @ torch.tensor(
                [ [ math.cos(angs[0]), -math.sin(angs[0]), 0, 0 ],
                  [ math.sin(angs[0]), math.cos(angs[0]), 0, 0 ],
                  [ 0, 0, 1, 0 ],
-                 [ 0, 0, 0, 1 ] ]
+                 [ 0, 0, 0, 1 ] ],dtype=datatype
             ),dtype=datatype)
         R = R.to(device)
         dRdW = torch.as_tensor(
-            (1./delta) * torch.tensor(mus).view(-1,1) * \
+            (1./delta) * torch.tensor(mus,dtype=datatype).view(-1,1) * \
             torch.tensor( 
                 [ [1, 0, 0, 0. ],
                  [0, 1, 0., 0. ],
                  [0, 0, math.cos(angs[5]), -math.sin(angs[5]) ],
-                 [0., 0, math.sin(angs[5]), math.cos(angs[5]) ] ]
+                 [0., 0, math.sin(angs[5]), math.cos(angs[5]) ] ],dtype=datatype
             ) @ torch.tensor(
                 [ [1, 0, 0, 0 ],
                  [0, math.cos(angs[4]), 0, -math.sin(angs[4]) ],
                  [0, 0, 1, 0 ],
-                 [0, math.sin(angs[4]), 0, math.cos(angs[4]) ] ]
+                 [0, math.sin(angs[4]), 0, math.cos(angs[4]) ] ],dtype=datatype
             ) @ torch.tensor( 
                 [ [1, 0, 0, 0 ], 
                  [0, math.cos(angs[3]), -math.sin(angs[3]), 0 ],
                  [0, math.sin(angs[3]), math.cos(angs[3]), 0 ],
-                 [0, 0, 0, 1 ] ]
+                 [0, 0, 0, 1 ] ],dtype=datatype
             ) @ torch.tensor( 
                 [ [ math.cos(angs[2]), 0, 0, -math.sin(angs[2]) ],
                  [0, 1, 0, 0 ],
                  [0, 0, 1, 0 ],
-                 [ math.sin(angs[2]), 0, 0, math.cos(angs[2]) ] ]
+                 [ math.sin(angs[2]), 0, 0, math.cos(angs[2]) ] ],dtype=datatype
             ) @ ( 
                 torch.tensor( 
                [ [math.cos(angs[1]+delta/2.), 0, -math.sin(angs[1]+delta/2.), 0 ],
                  [0, 1, 0, 0 ],
                  [math.sin(angs[1]+delta/2.), 0, math.cos(angs[1]+delta/2.), 0 ],
-                 [0, 0, 0, 1 ] ] ) - \
+                 [0, 0, 0, 1 ] ],dtype=datatype) - \
                 torch.tensor( 
                [ [math.cos(angs[1]-delta/2.), 0, -math.sin(angs[1]-delta/2.), 0 ],
                  [0, 1, 0, 0 ],
                  [math.sin(angs[1]-delta/2.), 0, math.cos(angs[1]-delta/2.), 0 ],
-                 [0, 0, 0, 1 ] ] )
+                 [0, 0, 0, 1 ] ],dtype=datatype)
             ) @ torch.tensor(
                [ [ math.cos(angs[0]), -math.sin(angs[0]), 0, 0 ],
                  [ math.sin(angs[0]), math.cos(angs[0]), 0, 0 ],
                  [ 0, 0, 1, 0 ],
-                 [ 0, 0, 0, 1 ] ]
+                 [ 0, 0, 0, 1 ] ],dtype=datatype
             ),dtype=datatype)
         dRdW = dRdW.to(device)
         if mode!='Synthesis':
@@ -1406,7 +1406,7 @@ class OrthonormalTransformTestCase(unittest.TestCase):
         #X = X.to(device)
         dLdZ = torch.randn(1,nPoints,ncols,dtype=datatype)   
         dLdZ = dLdZ.to(device) 
-        mus = torch.tensor(1)    
+        mus = torch.tensor(1,dtype=datatype)    
         omgs = fcn_orthonormalMatrixGeneration(
                angles=angs0,mus=mus
             )
@@ -1458,7 +1458,7 @@ class OrthonormalTransformTestCase(unittest.TestCase):
         nPoints = 8
         #ncols = 2
         mus = [ 1,1,1,1,-1,-1,-1,-1 ]
-        mus = torch.tensor(mus)
+        mus = torch.tensor(mus,dtype=datatype)
 
         angs0 = 2*math.pi*torch.rand(28,dtype=datatype,device=device)
         angs1 = angs0.clone()

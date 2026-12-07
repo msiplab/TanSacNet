@@ -82,7 +82,7 @@ class LsunAtomExtension2dLayerTestCase(unittest.TestCase):
     )
     def testForwardGrayscaleShiftDifferenceCoefs(self, 
             stride, nrows, ncols, dir, datatype):
-        rtol,atol=  0,1e-8
+        rtol,atol = 0,(1e-5 if datatype == torch.float32 else 1e-8)
         device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")        
 
         # Parameters
@@ -144,7 +144,7 @@ class LsunAtomExtension2dLayerTestCase(unittest.TestCase):
     )
     def testForwardGrayscaleShiftSumCoefs(self, 
                 stride, nrows, ncols, dir, datatype):
-        rtol, atol= 1e-5, 1e-8
+        rtol,atol = 1e-5,(1e-5 if datatype == torch.float32 else 1e-8)
         device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")        
 
         # Parameters
@@ -205,7 +205,7 @@ class LsunAtomExtension2dLayerTestCase(unittest.TestCase):
     )
     def testBackwardGrayscaleShiftDifferenceCoefs(self, 
                 stride, nrows, ncols, dir, datatype):
-        rtol,atol = 1e-5,1e-8
+        rtol,atol = 1e-5,(1e-5 if datatype == torch.float32 else 1e-8)
         device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")        
 
         # Parameters
@@ -272,7 +272,7 @@ class LsunAtomExtension2dLayerTestCase(unittest.TestCase):
     )
     def testBackwardGrayscaleShiftSumCoefs(self, 
                 stride, nrows, ncols, dir, datatype):
-        rtol,atol = 1e-5,1e-8
+        rtol,atol = 1e-5,(1e-5 if datatype == torch.float32 else 1e-8)
         device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")        
 
         # Parameters

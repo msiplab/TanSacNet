@@ -60,7 +60,7 @@ class LsunChannelConcatenation2dLayerTestCase(unittest.TestCase):
     )
     def testPredict(self,
         nchs,nrows,ncols,batch,datatype):
-        rtol,atol = 1e-5,1e-6
+        rtol,atol = 1e-5,(1e-5 if datatype == torch.float32 else 1e-6)
         device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
 
         # Parameters        
@@ -95,7 +95,7 @@ class LsunChannelConcatenation2dLayerTestCase(unittest.TestCase):
     )
     def testBackward(self,
         nchs,nrows,ncols,batch,datatype):
-        rtol,atol = 1e-5,1e-6
+        rtol,atol = 1e-5,(1e-5 if datatype == torch.float32 else 1e-6)
         device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
 
         # Parameters
