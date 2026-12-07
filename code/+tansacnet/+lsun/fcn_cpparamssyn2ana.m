@@ -28,8 +28,16 @@ for iLayer = 1:nLayers
         slayer = synthesislgraph.Layers({synthesislgraph.Layers.Name} == alayerName + "~");
         alayer.Angles = slayer.Angles;
         alayer.Mus = slayer.Mus;
-        if isa(alayer,'tansacnet.lsun.lsunInitialRotation2dLayer')
+        if isa(alayer,'tansacnet.lsun.lsunInitialRotation2dLayer') ...
+                || isa(alayer,'tansacnet.lsun.lsunInitialRotation3dLayer') ...
+                || isa(alayer,'tansacnet.lsun.lsunInitialRotation1dLayer')
             alayer.NoDcLeakage = slayer.NoDcLeakage;
+        end
+        if isprop(slayer,'BoundaryOperation')
+            if isprop(slayer,'Direction') % not in the 1-D layer
+                alayer.Direction = slayer.Direction;
+            end
+            alayer.BoundaryOperation = slayer.BoundaryOperation;
         end
         analysislgraph = analysislgraph.replaceLayer(alayerName,alayer);
         disp("Copy angles from " + slayer.Name + " to " + alayerName)
