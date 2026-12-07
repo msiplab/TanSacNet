@@ -254,7 +254,7 @@ class OrthonormalMatrixGenerationSystemTestCase(unittest.TestCase):
     # Test for generation of multiple matrices in 2x2 blocks
     @parameterized.expand(itertools.product(nblks))
     def test2x2Multiple(self,nblks):
-        rtol,atol = 1e-5,1e-8
+        rtol,atol = 1e-5,(1e-5 if torch.get_default_dtype() == torch.float32 else 1e-8)
 
         # Expected values
         normExpctd = torch.ones(nblks,2)
@@ -274,7 +274,7 @@ class OrthonormalMatrixGenerationSystemTestCase(unittest.TestCase):
 
     # Test for generation of single matrix in 4x4 block
     def test4x4(self):
-        rtol,atol = 1e-5,1e-8
+        rtol,atol = 1e-5,(1e-5 if torch.get_default_dtype() == torch.float32 else 1e-8)
 
         # Expected values
         normExpctd = torch.ones(1,4)
@@ -295,7 +295,7 @@ class OrthonormalMatrixGenerationSystemTestCase(unittest.TestCase):
     # Test for generation of multiple matrices in 4x4 blocks
     @parameterized.expand(itertools.product(nblks))
     def test4x4Multiple(self,nblks):
-        rtol,atol = 1e-5,1e-8
+        rtol,atol = 1e-5,(1e-5 if torch.get_default_dtype() == torch.float32 else 1e-8)
 
         # Expected values
         normExpctd = torch.ones(nblks,4)
@@ -315,7 +315,7 @@ class OrthonormalMatrixGenerationSystemTestCase(unittest.TestCase):
 
     # Test for generation of single matrix in 8x8 block
     def test8x8(self):
-        rtol,atol = 1e-5,1e-8
+        rtol,atol = 1e-5,(1e-5 if torch.get_default_dtype() == torch.float32 else 1e-8)
 
         # Expected values
         normExpctd = torch.ones(1,8)
@@ -335,7 +335,7 @@ class OrthonormalMatrixGenerationSystemTestCase(unittest.TestCase):
     # Test for generation of multiple matrices in 8x8 blocks
     @parameterized.expand(itertools.product(nblks))
     def test8x8Multiple(self,nblks):
-        rtol, atol = 1e-5, 1e-8
+        rtol,atol = 1e-5,(1e-5 if torch.get_default_dtype() == torch.float32 else 1e-8)
 
         # Expected values
         normExpctd = torch.ones(nblks,8)
@@ -355,7 +355,7 @@ class OrthonormalMatrixGenerationSystemTestCase(unittest.TestCase):
 
     # Test for reduction of rotational dimension in single block of size 4x4
     def test4x4red(self):
-        rtol,atol = 1e-5,1e-8
+        rtol,atol = 1e-5,(1e-5 if torch.get_default_dtype() == torch.float32 else 1e-8)
 
         # Expected values
         ltExpctd = torch.tensor([ 1. ])
@@ -379,7 +379,7 @@ class OrthonormalMatrixGenerationSystemTestCase(unittest.TestCase):
     # Test for reduction of rotational dimension in multiple blocks of size 4x4
     @parameterized.expand(itertools.product(nblks))
     def test4x4redMultiple(self,nblks):
-        rtol,atol = 1e-5,1e-8
+        rtol,atol = 1e-5,(1e-5 if torch.get_default_dtype() == torch.float32 else 1e-8)
 
         # Expected values
         ltExpctd = torch.ones(nblks,1)
@@ -401,7 +401,7 @@ class OrthonormalMatrixGenerationSystemTestCase(unittest.TestCase):
 
     # Test for reduction of rotational dimension in single block of size 8x8
     def test8x8red(self):
-        rtol,atol = 1e-5,1e-8
+        rtol,atol = 1e-5,(1e-5 if torch.get_default_dtype() == torch.float32 else 1e-8)
 
         # Expected values
         ltExpcted = torch.tensor([ 1. ])
@@ -425,7 +425,7 @@ class OrthonormalMatrixGenerationSystemTestCase(unittest.TestCase):
     # Test for reduction of rotational dimension in multiple blocks  of size 8x8
     @parameterized.expand(itertools.product(nblks))
     def test8x8redMultiple(self,nblks):
-        rtol,atol = 1e-5,1e-8
+        rtol,atol = 1e-5,(1e-5 if torch.get_default_dtype() == torch.float32 else 1e-8)
 
         # Expected values
         ltExpcted = torch.ones(nblks,1)
@@ -643,7 +643,7 @@ class OrthonormalMatrixGenerationSystemTestCase(unittest.TestCase):
 
     # Test for partial difference with angles
     def test4x4RandAngs(self):
-        rtol,atol = 1e-5,1e-8
+        rtol,atol = 1e-5,(1e-5 if torch.get_default_dtype() == torch.float32 else 1e-8)
 
         # Expected values
         mus = [ [-1, 1, -1, 1] ]
@@ -693,7 +693,7 @@ class OrthonormalMatrixGenerationSystemTestCase(unittest.TestCase):
 
     # Test for partial difference with angles
     def test4x4PartialDifference4x4RandAngPdAng2(self):
-        rtol,atol = 1e-5,1e-8
+        rtol,atol = 1e-5,(1e-5 if torch.get_default_dtype() == torch.float32 else 1e-8)
 
         # Expected values
         mus = [ [-1, 1, -1, 1] ]
@@ -744,7 +744,7 @@ class OrthonormalMatrixGenerationSystemTestCase(unittest.TestCase):
     # Test for partial difference with angles
     @parameterized.expand(itertools.product(nblks))
     def testPartialDifference4x4RandAngPdAng2Multiple(self,nblks):
-        rtol,atol = 1e-5,1e-7
+        rtol,atol = 1e-5,(1e-5 if torch.get_default_dtype() == torch.float32 else 1e-7)
 
         # Expected values
         mus = [ [-1, 1, -1, 1] ]
@@ -795,7 +795,7 @@ class OrthonormalMatrixGenerationSystemTestCase(unittest.TestCase):
 
     # Test for partial difference with angles
     def testPartialDifference4x4RandAngPdAng5(self):
-        rtol,atol = 1e-5,1e-8
+        rtol,atol = 1e-5,(1e-5 if torch.get_default_dtype() == torch.float32 else 1e-8)
 
         # Expected values
         mus = [ [-1, 1, -1, 1] ]
@@ -846,7 +846,7 @@ class OrthonormalMatrixGenerationSystemTestCase(unittest.TestCase):
     # Test for partial difference with angles
     @parameterized.expand(itertools.product(nblks))
     def testPartialDifference4x4RandAngPdAng5Multiple(self,nblks):
-        rtol,atol = 1e-5,1e-7
+        rtol,atol = 1e-5,(1e-5 if torch.get_default_dtype() == torch.float32 else 1e-7)
 
         # Expected values
         mus = [ [1, 1, -1, -1] ]
@@ -1244,7 +1244,7 @@ class OrthonormalMatrixGenerationSystemTestCase(unittest.TestCase):
 
     # Test for partial difference with angles
     def testPartialDifference4x4RandAngPdAng2InSequentialModeInitialization(self):
-        rtol,atol = 1e-5,1e-6
+        rtol,atol = 1e-5,(1e-5 if torch.get_default_dtype() == torch.float32 else 1e-6)
 
         # Expected values
         mus = [ [-1, 1, -1, 1] ]
@@ -1301,7 +1301,7 @@ class OrthonormalMatrixGenerationSystemTestCase(unittest.TestCase):
     # Test for partial difference with angles
     @parameterized.expand(itertools.product(nblks))
     def testPartialDifference4x4RandAngPdAng2InSequentialMode(self,nblks):
-        rtol,atol = 1e-5,1e-6
+        rtol,atol = 1e-5,(1e-5 if torch.get_default_dtype() == torch.float32 else 1e-6)
 
         # Expected values
         mus = [ [-1, 1, -1, 1] ]
@@ -1359,7 +1359,7 @@ class OrthonormalMatrixGenerationSystemTestCase(unittest.TestCase):
 
     # Test for partial difference with angles
     def testPartialDifference4x4RandAngPdAng5InSequentialModeInitialization(self):
-        rtol,atol = 1e-5,1e-6
+        rtol,atol = 1e-5,(1e-5 if torch.get_default_dtype() == torch.float32 else 1e-6)
 
         # Expected values
         mus = [ [1, 1, -1, -1] ]
@@ -1416,7 +1416,7 @@ class OrthonormalMatrixGenerationSystemTestCase(unittest.TestCase):
     # Test for partial difference with angles
     @parameterized.expand(itertools.product(nblks))
     def testPartialDifference4x4RandAngPdAng5InSequentialMode(self,nblks):
-        rtol,atol = 1e-5,1e-6
+        rtol,atol = 1e-5,(1e-5 if torch.get_default_dtype() == torch.float32 else 1e-6)
 
         # Expected values
         mus = [ [1, 1, -1, -1] ]

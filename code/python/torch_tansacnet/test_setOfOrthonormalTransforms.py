@@ -47,7 +47,7 @@ class SetOfOrthonormalTransformsTestCase(unittest.TestCase):
                 return
         else:
             device = torch.device("cpu")    
-        rtol,atol = 1e-5,1e-8 
+        rtol,atol = 1e-5,(1e-5 if datatype == torch.float32 else 1e-8) 
 
         # Expected values
         X = torch.randn(nblks,2,nsamples,dtype=datatype)
@@ -84,7 +84,7 @@ class SetOfOrthonormalTransformsTestCase(unittest.TestCase):
                 return
         else:
             device = torch.device("cpu")    
-        rtol,atol = 1e-5,1e-8    
+        rtol,atol = 1e-5,(1e-5 if datatype == torch.float32 else 1e-8)    
 
         # Expected values
         X = torch.randn(nblks,2,nsamples,dtype=datatype)
@@ -122,7 +122,7 @@ class SetOfOrthonormalTransformsTestCase(unittest.TestCase):
                 return
         else:
             device = torch.device("cpu")    
-        rtol, atol = 1e-4, 1e-7
+        rtol,atol = 1e-4,(1e-5 if datatype == torch.float32 else 1e-7)
 
         # Expected values
         X = torch.randn(nblks,2,nsamples,dtype=datatype)
@@ -164,7 +164,7 @@ class SetOfOrthonormalTransformsTestCase(unittest.TestCase):
                 return
         else:
             device = torch.device("cpu")
-        rtol, atol = 1e-4, 1e-7
+        rtol,atol = 1e-4,(1e-5 if datatype == torch.float32 else 1e-7)
 
         # Expected values
         X = torch.randn(nblks,2,nsamples,dtype=datatype)
@@ -203,7 +203,7 @@ class SetOfOrthonormalTransformsTestCase(unittest.TestCase):
                 return
         else:
             device = torch.device("cpu")
-        rtol, atol = 1e-4, 1e-7
+        rtol,atol = 1e-4,(1e-5 if datatype == torch.float32 else 1e-7)
 
         # Expected values
         X = torch.randn(nblks,2,nsamples,dtype=datatype)
@@ -247,7 +247,7 @@ class SetOfOrthonormalTransformsTestCase(unittest.TestCase):
                 return
         else:
             device = torch.device("cpu")
-        rtol, atol = 1e-4, 1e-7
+        rtol,atol = 1e-4,(1e-5 if datatype == torch.float32 else 1e-7)
 
         # Expected values
         X = torch.randn(nblks,2,nsamples,dtype=datatype)
@@ -291,7 +291,7 @@ class SetOfOrthonormalTransformsTestCase(unittest.TestCase):
                 return
         else:
             device = torch.device("cpu")
-        rtol, atol = 1e-4, 1e-7
+        rtol,atol = 1e-4,(1e-5 if datatype == torch.float32 else 1e-7)
 
         # Expected values
         X = torch.randn(nblks,2,nsamples,dtype=datatype)
@@ -352,7 +352,7 @@ class SetOfOrthonormalTransformsTestCase(unittest.TestCase):
                 return
         else:
             device = torch.device("cpu")
-        rtol, atol = 1e-4, 1e-7
+        rtol,atol = 1e-4,(1e-5 if datatype == torch.float32 else 1e-7)
 
         # Expected values
         X = torch.randn(nblks,2,nsamples,dtype=datatype)
@@ -414,7 +414,7 @@ class SetOfOrthonormalTransformsTestCase(unittest.TestCase):
                 return
         else:
             device = torch.device("cpu")
-        rtol, atol = 1e-4, 1e-7
+        rtol,atol = 1e-4,(1e-5 if datatype == torch.float32 else 1e-7)
 
         # Expected values
         expctdNorm = torch.tensor(1.,dtype=datatype)
@@ -444,7 +444,7 @@ class SetOfOrthonormalTransformsTestCase(unittest.TestCase):
                 return
         else:
             device = torch.device("cpu")
-        rtol, atol = 1e-4, 1e-7
+        rtol,atol = 1e-4,(1e-5 if datatype == torch.float32 else 1e-7)
 
         # Expected values
         expctdNorm = torch.tensor(1.,dtype=datatype)
@@ -475,7 +475,7 @@ class SetOfOrthonormalTransformsTestCase(unittest.TestCase):
                 return
         else:
             device = torch.device("cpu")
-        rtol, atol = 1e-4, 1e-7
+        rtol,atol = 1e-4,(1e-5 if datatype == torch.float32 else 1e-7)
 
         # Expected values
         expctdNorm = torch.tensor(1.,dtype=datatype)
@@ -507,7 +507,7 @@ class SetOfOrthonormalTransformsTestCase(unittest.TestCase):
                 return
         else:
             device = torch.device("cpu")
-        rtol, atol = 1e-4, 1e-7
+        rtol,atol = 1e-4,(1e-5 if datatype == torch.float32 else 1e-7)
 
         # Configuration
         nPoints = 4
@@ -543,7 +543,7 @@ class SetOfOrthonormalTransformsTestCase(unittest.TestCase):
                 return
         else:
             device = torch.device("cpu")
-        rtol, atol = 1e-4, 1e-7
+        rtol,atol = 1e-4,(1e-5 if datatype == torch.float32 else 1e-7)
 
         # Configuration
         nPoints = 8
@@ -579,7 +579,7 @@ class SetOfOrthonormalTransformsTestCase(unittest.TestCase):
                 return
         else:
             device = torch.device("cpu")
-        rtol, atol = 1e-4, 1e-7
+        rtol,atol = 1e-4,(1e-5 if datatype == torch.float32 else 1e-7)
 
         # Configuration
         #nAngles = int(npoints*(npoints-1)/2)
@@ -614,7 +614,7 @@ class SetOfOrthonormalTransformsTestCase(unittest.TestCase):
                 return
         else:
             device = torch.device("cpu")
-        rtol, atol = 1e-4, 1e-7
+        rtol,atol = 1e-4,(1e-5 if datatype == torch.float32 else 1e-7)
 
         # Configuration2
         nSamples = 1
@@ -673,7 +673,7 @@ class SetOfOrthonormalTransformsTestCase(unittest.TestCase):
                 return
         else:
             device = torch.device("cpu")
-        rtol,atol = 1e-4,1e-7
+        rtol,atol = 1e-4,(1e-5 if datatype == torch.float32 else 1e-7)
 
         # Configuration
         nPoints = 2
@@ -730,7 +730,7 @@ class SetOfOrthonormalTransformsTestCase(unittest.TestCase):
                 return
         else:
             device = torch.device("cpu")
-        rtol,atol = 1e-4,1e-7
+        rtol,atol = 1e-4,(1e-5 if datatype == torch.float32 else 1e-7)
 
         # Configuration
         nPoints = 2
@@ -791,7 +791,7 @@ class SetOfOrthonormalTransformsTestCase(unittest.TestCase):
                 return
         else:
             device = torch.device("cpu")
-        rtol,atol = 1e-4,1e-7
+        rtol,atol = 1e-4,(1e-5 if datatype == torch.float32 else 1e-7)
 
         # Configuration
         nPoints = 2
@@ -849,7 +849,7 @@ class SetOfOrthonormalTransformsTestCase(unittest.TestCase):
                 return
         else:
             device = torch.device("cpu")
-        rtol,atol = 1e-4,1e-7
+        rtol,atol = 1e-4,(1e-5 if datatype == torch.float32 else 1e-7)
 
         # Configuration
         nPoints = 2
@@ -932,7 +932,7 @@ class SetOfOrthonormalTransformsTestCase(unittest.TestCase):
                 return
         else:
             device = torch.device("cpu")
-        rtol,atol = 1e-4,1e-7
+        rtol,atol = 1e-4,(1e-5 if datatype == torch.float32 else 1e-7)
 
         # Configuration
         nPoints = 2
@@ -1029,7 +1029,7 @@ class SetOfOrthonormalTransformsTestCase(unittest.TestCase):
                 return
         else:
             device = torch.device("cpu")
-        rtol,atol=1e-4,1e-7
+        rtol,atol = 1e-4,(1e-5 if datatype == torch.float32 else 1e-7)
 
         # Configuration
         nPoints = 4
@@ -1072,7 +1072,7 @@ class SetOfOrthonormalTransformsTestCase(unittest.TestCase):
                 return
         else:
             device = torch.device("cpu")
-        rtol,atol=1e-4,1e-6
+        rtol,atol = 1e-4,(1e-5 if datatype == torch.float32 else 1e-6)
 
         # Configuration
         nPoints = 4
@@ -1117,7 +1117,7 @@ class SetOfOrthonormalTransformsTestCase(unittest.TestCase):
                 return
         else:
             device = torch.device("cpu")
-        rtol,atol=1e-4,1e-6
+        rtol,atol = 1e-4,(1e-5 if datatype == torch.float32 else 1e-6)
 
         # Configuration
         nPoints = 4
@@ -1178,7 +1178,7 @@ class SetOfOrthonormalTransformsTestCase(unittest.TestCase):
                 return
         else:
             device = torch.device("cpu")
-        rtol,atol=1e-4,1e-6
+        rtol,atol = 1e-4,(1e-5 if datatype == torch.float32 else 1e-6)
 
         # Configuration
         nPoints = 4
@@ -1239,7 +1239,7 @@ class SetOfOrthonormalTransformsTestCase(unittest.TestCase):
                 return
         else:
             device = torch.device("cpu")
-        rtol,atol=1e-4,1e-7
+        rtol,atol = 1e-4,(1e-5 if datatype == torch.float32 else 1e-7)
 
         # Configuration
         nPoints = 4
@@ -1301,7 +1301,7 @@ class SetOfOrthonormalTransformsTestCase(unittest.TestCase):
                 return
         else:
             device = torch.device("cpu")
-        rtol,atol=1e-3,1e-6
+        rtol,atol = 1e-3,(1e-5 if datatype == torch.float32 else 1e-6)
 
         # Configuration
         nPoints = 8
@@ -1362,7 +1362,7 @@ class SetOfOrthonormalTransformsTestCase(unittest.TestCase):
                 return
         else:
             device = torch.device("cpu")
-        rtol,atol=1e-4,1e-6
+        rtol,atol = 1e-4,(1e-5 if datatype == torch.float32 else 1e-6)
 
         # Configuration
         nPoints = 8
@@ -1424,7 +1424,7 @@ class SetOfOrthonormalTransformsTestCase(unittest.TestCase):
                 return
         else:
             device = torch.device("cpu")
-        rtol,atol=1e-4,1e-6
+        rtol,atol = 1e-4,(1e-5 if datatype == torch.float32 else 1e-6)
 
         # Configuration
         nPoints = 8

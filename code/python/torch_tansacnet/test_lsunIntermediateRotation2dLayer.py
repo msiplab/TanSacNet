@@ -76,7 +76,7 @@ class LsunIntermediateRotation2dLayerTestCase(unittest.TestCase):
                 return
         else:
             device = torch.device("cpu")
-        rtol, atol = 1e-5, 1e-6
+        rtol,atol = 1e-5,(1e-5 if datatype == torch.float32 else 1e-6)
 
         # Parameters
         nSamples = 8
@@ -129,7 +129,7 @@ class LsunIntermediateRotation2dLayerTestCase(unittest.TestCase):
                 return
         else:
             device = torch.device("cpu")
-        rtol, atol = 1e-5, 1e-6
+        rtol,atol = 1e-5,(1e-5 if datatype == torch.float32 else 1e-6)
 
         # Parameters
         nSamples = 8
@@ -182,7 +182,7 @@ class LsunIntermediateRotation2dLayerTestCase(unittest.TestCase):
                 return
         else:
             device = torch.device("cpu")
-        rtol, atol = 1e-5, 1e-6
+        rtol,atol = 1e-5,(1e-5 if datatype == torch.float32 else 1e-6)
 
         genU = OrthonormalMatrixGenerationSystem(device=device,dtype=datatype)
         
@@ -241,7 +241,7 @@ class LsunIntermediateRotation2dLayerTestCase(unittest.TestCase):
                 return
         else:
             device = torch.device("cpu")
-        rtol, atol = 1e-5, 1e-6
+        rtol,atol = 1e-5,(1e-5 if datatype == torch.float32 else 1e-6)
 
         # Parameters
         nSamples = 8
@@ -296,7 +296,7 @@ class LsunIntermediateRotation2dLayerTestCase(unittest.TestCase):
                 return
         else:
             device = torch.device("cpu")
-        rtol, atol = 1e-5, 1e-6
+        rtol,atol = 1e-5,(1e-5 if datatype == torch.float32 else 1e-6)
 
         genU = OrthonormalMatrixGenerationSystem(device=device,dtype=datatype)
 

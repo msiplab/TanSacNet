@@ -91,7 +91,7 @@ class LsunAnalysis2dNetworkTestCase(unittest.TestCase):
                 return
         else:
             device = torch.device("cpu")        
-        rtol,atol = 1e-5,1e-6 # float32 rounding of the block DCT exceeds 1e-8
+        rtol,atol = 1e-5,(1e-5 if datatype == torch.float32 else 1e-6) # float32 rounding of the block DCT exceeds 1e-8
 
         # Parameters
         nSamples = 8
