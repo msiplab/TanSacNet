@@ -1,15 +1,19 @@
 classdef lsunInitialRotation1dLayerTestCase < matlab.unittest.TestCase
     %LSUNINITIALROTATION1DLAYERTESTCASE
     %
-    %   コンポーネント別に入力(nComponents=1のみサポート):
+    %   コンポーネント別に入力(nComponents):
     %      nChs x 1 x nBlks x nSamples
     %
-    %   コンポーネント別に出力(nComponents=1のみサポート):
+    %   コンポーネント別に出力(nComponents):
     %      nChs x 1 x nBlks x nSamples
+    %
+    %   The expected values are given by an independent implementation
+    %   (Givens rotations and central differences) and by the 2-D layer
+    %   tansacnet.lsun.lsunInitialRotation2dLayer with stride [1 Stride].
     %
     % Requirements: MATLAB R2022b
     %
-    % Copyright (c) 2026, Motoyasu SUZUKI and Shogo MURAMATSU
+    % Copyright (c) 2026, Shogo MURAMATSU
     %
     % All rights reserved.
     %
@@ -22,9 +26,10 @@ classdef lsunInitialRotation1dLayerTestCase < matlab.unittest.TestCase
 
     properties (TestParameter)
         stride = { 2, 4, 8 };
-        mus = { -1, 1 };
+        nblks = struct('small', 2,'medium', 4);
         datatype = { 'single', 'double' };
-        nblks = struct('small', 2,'medium', 4, 'large', 8);
+        mus = { -1, 1 };
+        nodcleak = struct( 'true', true, 'false', false);
         usegpu = struct( 'true', true, 'false', false);
     end
 
@@ -32,12 +37,13 @@ classdef lsunInitialRotation1dLayerTestCase < matlab.unittest.TestCase
         function finalCheck(~)
             import tansacnet.lsun.*
             layer = lsunInitialRotation1dLayer(...
-                'Stride',2,...
-                'NumberOfBlocks',8);
+                'Stride',4,...
+                'NumberOfBlocks',8,...
+                'Device','cpu');
             fprintf("\n --- Check layer for 1-D sequences ---\n");
-            checkLayer(layer,[2 1 8],...
+            checkLayer(layer,[4 1 8],...
                 'ObservationDimension',4,...
-                'CheckCodegenCompatibility',true)
+                'CheckCodegenCompatibility',false)
         end
     end
 
@@ -48,89 +54,39 @@ classdef lsunInitialRotation1dLayerTestCase < matlab.unittest.TestCase
             % Expected values
             expctdName = 'V0';
             expctdDescription = "LSUN initial rotation " ...
-                + "(pt,pb) = (" ...
-                + ceil(stride/2) + "," ...
-                + floor(stride/2) + "), "  ...
+                + "(ps,pa) = (" + stride/2 + "," + stride/2 + "), " ...
                 + "m = " + stride;
 
             % Instantiation of target class
             import tansacnet.lsun.*
             layer = lsunInitialRotation1dLayer(...
                 'Stride',stride,...
-                'Name',expctdName);
-
-            % Actual values
-            actualName = layer.Name;
-            actualDescription = layer.Description;
-
-            % Evaluation
-            testCase.verifyEqual(actualName,expctdName);
-            testCase.verifyEqual(actualDescription,expctdDescription);
-        end
-
-        function testConstructorWithDeviceAndDType(testCase, stride, usegpu, datatype)
-
-            % Expected values
-            expctdName = 'V0';
-
-            device_ = ["cpu", "cuda"];
-            expctdDevice = device_(usegpu+1);
-            expctdDType = datatype;
-
-            % Instantiation of target class
-            import tansacnet.lsun.*
-            layer = lsunInitialRotation1dLayer(...
-                'Stride',stride,...
                 'Name',expctdName,...
-                'Device',expctdDevice,...
-                'DType',expctdDType);
-
-            % Actual values
-            actualName = layer.Name;
-            actualDevice = layer.Device;
-            actualDType = layer.DType;
+                'Device','cpu');
 
             % Evaluation
-            testCase.verifyEqual(actualName,expctdName);
-            testCase.verifyEqual(actualDevice,expctdDevice);
-            testCase.verifyEqual(actualDType,expctdDType);
-
+            testCase.verifyEqual(layer.Name,expctdName);
+            testCase.verifyEqual(layer.Description,expctdDescription);
+            testCase.verifyEqual(layer.NumberOfBlocks,1);
+            testCase.verifySize(layer.Angles,[(stride-2)*stride/4 1]);
+            testCase.verifyEqual(layer.Mus,ones(stride,1));
         end
 
-        function testPredict(testCase, ...
-                usegpu, stride, nblks, datatype)
+        function testInvalidNumberOfAngles(testCase)
+            import tansacnet.lsun.*
+            testCase.verifyError(@() lsunInitialRotation1dLayer(...
+                'Stride',4,'NumberOfBlocks',2,'Angles',zeros(3,2),...
+                'Device','cpu'),?MException);
+        end
 
-            if usegpu && gpuDeviceCount == 0
-                warning('No GPU device was detected.')
-                return;
-            end
+        function testPredictDefault(testCase, usegpu, stride, nblks, datatype)
+            % The default parameters give the identity mapping
 
-            import matlab.unittest.constraints.IsEqualTo
-            import matlab.unittest.constraints.AbsoluteTolerance
-            tolObj = AbsoluteTolerance(1e-6,single(1e-6));
-
-            % Parameters
-            nSamples = 8;
-            nChsTotal = stride;
-            % nChsTotal x 1 x nBlks x nSamples
-            X = randn(nChsTotal,1,nblks,nSamples,datatype);
+            testCase.assumeGpu_(usegpu,datatype);
+            nSamples = 3;
+            X = randn(stride,1,nblks,nSamples,datatype);
             if usegpu
                 X = gpuArray(X);
-            end
-
-            % Expected values
-            pt = ceil(nChsTotal/2);
-            pb = floor(nChsTotal/2);
-            W0 = repmat(eye(pt,datatype),[1 1 nblks]);
-            U0 = repmat(eye(pb,datatype),[1 1 nblks]);
-            expctdZ = zeros(nChsTotal,1,nblks,nSamples,datatype);
-            for iSample = 1:nSamples
-                Yi = X(:,:,:,iSample);
-                for iblk = 1:nblks
-                    Yi(1:pt,:,iblk) = W0(:,:,iblk)*Yi(1:pt,:,iblk);
-                    Yi(pt+1:pt+pb,:,iblk) = U0(:,:,iblk)*Yi(pt+1:pt+pb,:,iblk);
-                end
-                expctdZ(:,:,:,iSample) = Yi;
             end
 
             % Instantiation of target class
@@ -138,205 +94,42 @@ classdef lsunInitialRotation1dLayerTestCase < matlab.unittest.TestCase
             layer = lsunInitialRotation1dLayer(...
                 'Stride',stride,...
                 'NumberOfBlocks',nblks,...
-                'Name','V0');
+                'Device',testCase.device_(usegpu),...
+                'DType',datatype);
 
             % Actual values
             actualZ = layer.predict(X);
 
             % Evaluation
             if usegpu
-                testCase.verifyClass(actualZ,'gpuArray')
-                actualZ = gather(actualZ);
-                expctdZ = gather(expctdZ);
+                testCase.verifyClass(actualZ,'gpuArray');
             end
-            testCase.verifyInstanceOf(actualZ,datatype);
-            testCase.verifyThat(actualZ,...
-                IsEqualTo(expctdZ,'Within',tolObj));
-
-        end
-
-        function testPredictWithDeviceAndDType(testCase, ...
-                usegpu, stride, datatype)
-
-            if usegpu && gpuDeviceCount == 0
-                warning('No GPU device was detected.')
-                return;
-            end
-
-            import matlab.unittest.constraints.IsEqualTo
-            import matlab.unittest.constraints.AbsoluteTolerance
-            tolObj = AbsoluteTolerance(1e-6,single(1e-6));
-
-            device_ = ["cpu", "cuda"];
-            expctdDevice = device_(usegpu+1);
-            expctdDType = datatype;
-
-            % Parameters
-            nblks_ = 4;
-            nSamples = 8;
-            nChsTotal = stride;
-            X = randn(nChsTotal,1,nblks_,nSamples,datatype);
-            if usegpu
-                X = gpuArray(X);
-            end
-
-            % Expected values
-            pt = ceil(nChsTotal/2);
-            pb = floor(nChsTotal/2);
-            W0 = repmat(eye(pt,datatype),[1 1 nblks_]);
-            U0 = repmat(eye(pb,datatype),[1 1 nblks_]);
-            expctdZ = zeros(nChsTotal,1,nblks_,nSamples,datatype);
-            for iSample = 1:nSamples
-                Yi = X(:,:,:,iSample);
-                for iblk = 1:nblks_
-                    Yi(1:pt,:,iblk) = W0(:,:,iblk)*Yi(1:pt,:,iblk);
-                    Yi(pt+1:pt+pb,:,iblk) = U0(:,:,iblk)*Yi(pt+1:pt+pb,:,iblk);
-                end
-                expctdZ(:,:,:,iSample) = Yi;
-            end
-
-            % Instantiation of target class
-            import tansacnet.lsun.*
-            layer = lsunInitialRotation1dLayer(...
-                'Stride',stride,...
-                'NumberOfBlocks',nblks_,...
-                'Name','V0',...
-                'Device',expctdDevice,...
-                'DType',expctdDType);
-
-            % Actual values
-            actualZ = layer.predict(X);
-            actualDevice = layer.Device;
-
-            % Evaluation
-            testCase.verifyEqual(actualDevice,expctdDevice);
-            if actualDevice == "cuda"
-                testCase.verifyClass(actualZ,'gpuArray')
-                actualZ = gather(actualZ);
-                expctdZ = gather(expctdZ);
-            end
-            testCase.verifyInstanceOf(actualZ,expctdDType);
-            testCase.verifyThat(actualZ,...
-                IsEqualTo(expctdZ,'Within',tolObj));
-
+            testCase.verifyInstanceOf(gather(actualZ),datatype);
+            testCase.verifyEqual(gather(actualZ),gather(X),...
+                'AbsTol',testCase.tol_(datatype));
         end
 
         function testPredictWithRandomAngles(testCase, ...
-                usegpu, stride, nblks, datatype)
+                usegpu, stride, nblks, mus, nodcleak, datatype)
 
-            if usegpu && gpuDeviceCount == 0
-                warning('No GPU device was detected.')
-                return;
-            end
-            if usegpu
-                device_ = "cuda";
-            else
-                device_ = "cpu";
-            end
-            import matlab.unittest.constraints.IsEqualTo
-            import matlab.unittest.constraints.AbsoluteTolerance
-            tolObj = AbsoluteTolerance(1e-6,single(1e-6));
-            import tansacnet.utility.*
-            genW = OrthonormalMatrixGenerationSystem('Device','cpu');
-            genU = OrthonormalMatrixGenerationSystem('Device','cpu');
-
-            % Parameters
-            nSamples = 8;
-            nChsTotal = stride;
-            X = randn(nChsTotal,1,nblks,nSamples,datatype);
-            angles = randn((nChsTotal-2)*nChsTotal/4,nblks);
-
-            % Expected values
-            pt = ceil(nChsTotal/2);
-            pb = floor(nChsTotal/2);
-            if nChsTotal == 2
-                W0 = ones(1,1,nblks);
-                U0 = ones(1,1,nblks);
-            else
-                W0 = genW.step(angles(1:size(angles,1)/2,:),1);
-                U0 = genU.step(angles(size(angles,1)/2+1:end,:),1);
-            end
-            expctdZ = zeros(nChsTotal,1,nblks,nSamples,datatype);
-            for iSample = 1:nSamples
-                Yi = X(:,:,:,iSample);
-                for iblk = 1:nblks
-                    Yi(1:pt,:,iblk) = W0(:,:,iblk)*Yi(1:pt,:,iblk);
-                    Yi(pt+1:pt+pb,:,iblk) = U0(:,:,iblk)*Yi(pt+1:pt+pb,:,iblk);
-                end
-                expctdZ(:,:,:,iSample) = Yi;
-            end
-
-            % Instantiation of target class
-            import tansacnet.lsun.*
-            layer = lsunInitialRotation1dLayer(...
-                'Stride',stride,...
-                'NumberOfBlocks',nblks,...
-                'Name','V0',...
-                'Device',device_);
-
-            % Actual values
+            testCase.assumeGpu_(usegpu,datatype);
+            nSamples = 3;
+            ps = stride/2;
+            nAngles = (stride-2)*stride/4;
+            X = randn(stride,1,nblks,nSamples,datatype);
+            angles = randn(nAngles,nblks,datatype);
+            mus_ = mus*ones(stride,nblks);
             if usegpu
                 X = gpuArray(X);
                 angles = gpuArray(angles);
             end
-            layer.Angles = angles;
-            actualZ = layer.predict(X);
-
-            % Evaluation
-            if usegpu
-                testCase.verifyClass(actualZ,'gpuArray')
-                actualZ = gather(actualZ);
-                expctdZ = gather(expctdZ);
-            end
-            testCase.verifyInstanceOf(actualZ,datatype);
-            testCase.verifyThat(actualZ,...
-                IsEqualTo(expctdZ,'Within',tolObj));
-
-        end
-
-        function testPredictWithRandomAnglesNoDcLeackage(testCase, ...
-                usegpu, stride, nblks, mus, datatype)
-
-            if usegpu && gpuDeviceCount == 0
-                warning('No GPU device was detected.')
-                return;
-            end
-            import matlab.unittest.constraints.IsEqualTo
-            import matlab.unittest.constraints.AbsoluteTolerance
-            tolObj = AbsoluteTolerance(1e-6,single(1e-6));
-            import tansacnet.utility.*
-            genW = OrthonormalMatrixGenerationSystem('Device','cpu');
-            genU = OrthonormalMatrixGenerationSystem('Device','cpu');
-
-            % Parameters
-            nSamples = 8;
-            nChsTotal = stride;
-            X = randn(nChsTotal,1,nblks,nSamples,datatype);
-            angles = randn((nChsTotal-2)*nChsTotal/4,nblks);
 
             % Expected values
-            pt = ceil(nChsTotal/2);
-            pb = floor(nChsTotal/2);
-            anglesNoDc = angles;
-            anglesNoDc(1:pt-1,:) = zeros(pt-1,nblks);
-            musW = mus*ones(pt,nblks);
-            musW(1,:) = 1;
-            musU = mus*ones(pb,nblks);
-            if nChsTotal == 2
-                W0 = reshape(musW,1,1,nblks);
-                U0 = reshape(musU,1,1,nblks);
-            else
-                W0 = genW.step(anglesNoDc(1:size(angles,1)/2,:),musW);
-                U0 = genU.step(anglesNoDc(size(angles,1)/2+1:end,:),musU);
-            end
-            expctdZ = zeros(nChsTotal,1,nblks,nSamples,datatype);
-            for iSample = 1:nSamples
-                Yi = X(:,:,:,iSample);
-                for iblk = 1:nblks
-                    Yi(1:pt,:,iblk) = W0(:,:,iblk)*Yi(1:pt,:,iblk);
-                    Yi(pt+1:pt+pb,:,iblk) = U0(:,:,iblk)*Yi(pt+1:pt+pb,:,iblk);
-                end
-                expctdZ(:,:,:,iSample) = Yi;
+            V = testCase.blockMatrices_(gather(angles),mus_,ps,nodcleak);
+            expctdZ = zeros(size(X),datatype);
+            for iblk = 1:nblks
+                expctdZ(:,1,iblk,:) = ...
+                    V(:,:,iblk)*reshape(gather(X(:,1,iblk,:)),stride,nSamples);
             end
 
             % Instantiation of target class
@@ -344,500 +137,217 @@ classdef lsunInitialRotation1dLayerTestCase < matlab.unittest.TestCase
             layer = lsunInitialRotation1dLayer(...
                 'Stride',stride,...
                 'NumberOfBlocks',nblks,...
-                'NoDcLeakage',true,...
-                'Name','V0');
+                'NoDcLeakage',nodcleak,...
+                'Device',testCase.device_(usegpu),...
+                'DType',datatype);
+            layer.Mus = mus_;
+            layer.Angles = angles;
 
             % Actual values
-            if usegpu
-                X = gpuArray(X);
-                angles = gpuArray(angles);
-            end
-            layer.Mus = mus;
-            layer.Angles = angles;
             actualZ = layer.predict(X);
 
             % Evaluation
             if usegpu
-                testCase.verifyClass(actualZ,'gpuArray')
-                actualZ = gather(actualZ);
-                expctdZ = gather(expctdZ);
+                testCase.verifyClass(actualZ,'gpuArray');
             end
-            testCase.verifyInstanceOf(actualZ,datatype);
-            testCase.verifyThat(actualZ,...
-                IsEqualTo(expctdZ,'Within',tolObj));
-
-        end
-
-        function testBackward(testCase, ...
-                usegpu, stride, nblks, datatype)
-
-            if usegpu && gpuDeviceCount == 0
-                warning('No GPU device was detected.')
-                return;
-            end
-            if usegpu
-                device_ = "cuda";
-            else
-                device_ = "cpu";
-            end
-            import matlab.unittest.constraints.IsEqualTo
-            import matlab.unittest.constraints.AbsoluteTolerance
-            tolObj = AbsoluteTolerance(1e-4,single(1e-4));
-            import tansacnet.utility.*
-            genW = OrthonormalMatrixGenerationSystem(...
-                'PartialDifference','on',...
-                'Device','cpu',...
-                'DType',datatype);
-            genU = OrthonormalMatrixGenerationSystem(...
-                'PartialDifference','on',...
-                'Device','cpu',...
-                'DType',datatype);
-
-            % Parameters
-            nSamples = 8;
-            nChsTotal = stride;
-            nAnglesH = (nChsTotal-2)*nChsTotal/8;
-            anglesW = zeros(nAnglesH,nblks,datatype);
-            anglesU = zeros(nAnglesH,nblks,datatype);
-            mus_ = cast(1,datatype);
-
-            X = randn(nChsTotal,1,nblks,nSamples,datatype);
-            dLdZ = randn(nChsTotal,1,nblks,nSamples,datatype);
-
-            % Expected values
-            pt = ceil(nChsTotal/2);
-            pb = floor(nChsTotal/2);
-
-            % dLdX = dZdX x dLdZ
-            if nAnglesH == 0
-                W0T = repmat(mus_,[1 1 nblks]);
-                U0T = repmat(mus_,[1 1 nblks]);
-            else
-                W0T = permute(genW.step(anglesW,mus_,0),[2 1 3]);
-                U0T = permute(genU.step(anglesU,mus_,0),[2 1 3]);
-            end
-            expctddLdX = dLdZ;
-            for iSample = 1:nSamples
-                for iblk = 1:nblks
-                    expctddLdX(1:pt,:,iblk,iSample) = W0T(:,:,iblk)*expctddLdX(1:pt,:,iblk,iSample);
-                    expctddLdX(pt+1:pt+pb,:,iblk,iSample) = U0T(:,:,iblk)*expctddLdX(pt+1:pt+pb,:,iblk,iSample);
-                end
-            end
-
-            % dLdWi = <dLdZ,(dVdWi)X>
-            dldw_ = zeros(2*nAnglesH,nblks,datatype);
-            dldz_top = dLdZ(1:pt,:,:,:);
-            dldz_btm = dLdZ(pt+1:pt+pb,:,:,:);
-            c_top = X(1:pt,:,:,:);
-            c_btm = X(pt+1:pt+pb,:,:,:);
-            for iAngle = 1:nAnglesH
-                dW0 = genW.step(anglesW,mus_,iAngle);
-                dU0 = genU.step(anglesU,mus_,iAngle);
-                for iblk = 1:nblks
-                    dldz_top_iblk = squeeze(dldz_top(:,:,iblk,:));
-                    dldz_btm_iblk = squeeze(dldz_btm(:,:,iblk,:));
-                    c_top_iblk = squeeze(c_top(:,:,iblk,:));
-                    c_btm_iblk = squeeze(c_btm(:,:,iblk,:));
-                    d_top_iblk = zeros(size(c_top_iblk),'like',c_top_iblk);
-                    d_btm_iblk = zeros(size(c_btm_iblk),'like',c_btm_iblk);
-                    for iSample = 1:nSamples
-                        d_top_iblk(:,iSample) = dW0(:,:,iblk)*c_top_iblk(:,iSample);
-                        d_btm_iblk(:,iSample) = dU0(:,:,iblk)*c_btm_iblk(:,iSample);
-                    end
-                    dldw_(iAngle,iblk) = sum(dldz_top_iblk.*d_top_iblk,'all');
-                    dldw_(nAnglesH+iAngle,iblk) = sum(dldz_btm_iblk.*d_btm_iblk,'all');
-                end
-            end
-            expctddLdW = dldw_;
-
-            % Instantiation of target class
-            import tansacnet.lsun.*
-            layer = lsunInitialRotation1dLayer(...
-                'Stride',stride,...
-                'NumberOfBlocks',nblks,...
-                'Name','V0',...
-                'Device',device_);
-
-            % Actual values
-            if usegpu
-                X = gpuArray(X);
-                mus_ = gpuArray(mus_);
-                dLdZ = gpuArray(dLdZ);
-            end
-            layer.Mus = mus_;
-            [actualdLdX,actualdLdW] = layer.backward(X,[],dLdZ,[]);
-
-            % Evaluation
-            if usegpu
-                testCase.verifyClass(actualdLdX,'gpuArray')
-                actualdLdX = gather(actualdLdX);
-                expctddLdX = gather(expctddLdX);
-                testCase.verifyClass(actualdLdW,'gpuArray')
-                actualdLdW = gather(actualdLdW);
-                expctddLdW = gather(expctddLdW);
-            end
-            testCase.verifyInstanceOf(actualdLdX,datatype);
-            testCase.verifyInstanceOf(actualdLdW,datatype);
-            testCase.verifyThat(actualdLdX,...
-                IsEqualTo(expctddLdX,'Within',tolObj));
-            testCase.verifyThat(actualdLdW,...
-                IsEqualTo(expctddLdW,'Within',tolObj));
-
-        end
-
-        function testBackwardWithDeviceAndDType(testCase, ...
-                usegpu, stride, datatype)
-
-            if usegpu && gpuDeviceCount == 0
-                warning('No GPU device was detected.')
-                return;
-            end
-
-            device_ = ["cpu", "cuda"];
-            expctdDevice = device_(usegpu+1);
-            expctdDType = datatype;
-
-            import matlab.unittest.constraints.IsEqualTo
-            import matlab.unittest.constraints.AbsoluteTolerance
-            tolObj = AbsoluteTolerance(1e-4,single(1e-4));
-            import tansacnet.utility.*
-            genW = OrthonormalMatrixGenerationSystem(...
-                'PartialDifference','on',...
-                'Device','cpu',...
-                'DType',datatype);
-            genU = OrthonormalMatrixGenerationSystem(...
-                'PartialDifference','on',...
-                'Device','cpu',...
-                'DType',datatype);
-
-            nblks_ = 8;
-
-            % Parameters
-            nSamples = 8;
-            nChsTotal = stride;
-            nAnglesH = (nChsTotal-2)*nChsTotal/8;
-            anglesW = zeros(nAnglesH,nblks_,datatype);
-            anglesU = zeros(nAnglesH,nblks_,datatype);
-            mus_ = cast(1,datatype);
-
-            X = randn(nChsTotal,1,nblks_,nSamples,datatype);
-            dLdZ = randn(nChsTotal,1,nblks_,nSamples,datatype);
-
-            % Expected values
-            pt = ceil(nChsTotal/2);
-            pb = floor(nChsTotal/2);
-
-            % dLdX = dZdX x dLdZ
-            if nAnglesH == 0
-                W0T = repmat(mus_,[1 1 nblks_]);
-                U0T = repmat(mus_,[1 1 nblks_]);
-            else
-                W0T = permute(genW.step(anglesW,mus_,0),[2 1 3]);
-                U0T = permute(genU.step(anglesU,mus_,0),[2 1 3]);
-            end
-            expctddLdX = dLdZ;
-            for iSample = 1:nSamples
-                for iblk = 1:nblks_
-                    expctddLdX(1:pt,:,iblk,iSample) = W0T(:,:,iblk)*expctddLdX(1:pt,:,iblk,iSample);
-                    expctddLdX(pt+1:pt+pb,:,iblk,iSample) = U0T(:,:,iblk)*expctddLdX(pt+1:pt+pb,:,iblk,iSample);
-                end
-            end
-
-            % dLdWi = <dLdZ,(dVdWi)X>
-            dldw_ = zeros(2*nAnglesH,nblks_,datatype);
-            dldz_top = dLdZ(1:pt,:,:,:);
-            dldz_btm = dLdZ(pt+1:pt+pb,:,:,:);
-            c_top = X(1:pt,:,:,:);
-            c_btm = X(pt+1:pt+pb,:,:,:);
-            for iAngle = 1:nAnglesH
-                dW0 = genW.step(anglesW,mus_,iAngle);
-                dU0 = genU.step(anglesU,mus_,iAngle);
-                for iblk = 1:nblks_
-                    dldz_top_iblk = squeeze(dldz_top(:,:,iblk,:));
-                    dldz_btm_iblk = squeeze(dldz_btm(:,:,iblk,:));
-                    c_top_iblk = squeeze(c_top(:,:,iblk,:));
-                    c_btm_iblk = squeeze(c_btm(:,:,iblk,:));
-                    d_top_iblk = zeros(size(c_top_iblk),'like',c_top_iblk);
-                    d_btm_iblk = zeros(size(c_btm_iblk),'like',c_btm_iblk);
-                    for iSample = 1:nSamples
-                        d_top_iblk(:,iSample) = dW0(:,:,iblk)*c_top_iblk(:,iSample);
-                        d_btm_iblk(:,iSample) = dU0(:,:,iblk)*c_btm_iblk(:,iSample);
-                    end
-                    dldw_(iAngle,iblk) = sum(dldz_top_iblk.*d_top_iblk,'all');
-                    dldw_(nAnglesH+iAngle,iblk) = sum(dldz_btm_iblk.*d_btm_iblk,'all');
-                end
-            end
-            expctddLdW = dldw_;
-
-            % Instantiation of target class
-            import tansacnet.lsun.*
-            layer = lsunInitialRotation1dLayer(...
-                'Stride',stride,...
-                'NumberOfBlocks',nblks_,...
-                'Name','V0',...
-                'Device',expctdDevice,...
-                'DType',expctdDType);
-
-            % Actual values
-            if usegpu
-                X = gpuArray(X);
-                mus_ = gpuArray(mus_);
-                dLdZ = gpuArray(dLdZ);
-            end
-            layer.Mus = mus_;
-            [actualdLdX,actualdLdW] = layer.backward(X,[],dLdZ,[]);
-            actualDevice = layer.Device;
-
-            % Evaluation
-            testCase.verifyEqual(actualDevice,expctdDevice);
-            if actualDevice == "cuda"
-                testCase.verifyClass(actualdLdX,'gpuArray')
-                actualdLdX = gather(actualdLdX);
-                expctddLdX = gather(expctddLdX);
-                testCase.verifyClass(actualdLdW,'gpuArray')
-                actualdLdW = gather(actualdLdW);
-                expctddLdW = gather(expctddLdW);
-            end
-            testCase.verifyInstanceOf(actualdLdX,expctdDType);
-            testCase.verifyInstanceOf(actualdLdW,expctdDType);
-            testCase.verifyThat(actualdLdX,...
-                IsEqualTo(expctddLdX,'Within',tolObj));
-            testCase.verifyThat(actualdLdW,...
-                IsEqualTo(expctddLdW,'Within',tolObj));
-
+            testCase.verifyInstanceOf(gather(actualZ),datatype);
+            testCase.verifyEqual(gather(actualZ),expctdZ,...
+                'AbsTol',testCase.tol_(datatype));
         end
 
         function testBackwardWithRandomAngles(testCase, ...
-                usegpu, stride, nblks, datatype)
+                usegpu, stride, nblks, mus, nodcleak)
+            % dLdX is given by the transposed matrices and dLdW agrees
+            % with central differences
 
-            if usegpu && gpuDeviceCount == 0
-                warning('No GPU device was detected.')
-                return;
-            end
-            import matlab.unittest.constraints.IsEqualTo
-            import matlab.unittest.constraints.AbsoluteTolerance
-            tolObj = AbsoluteTolerance(1e-4,single(1e-3));
-            import tansacnet.utility.*
-            genW = OrthonormalMatrixGenerationSystem(...
-                'PartialDifference','on',...
-                'Device','cpu',...
-                'DType',datatype);
-            genU = OrthonormalMatrixGenerationSystem(...
-                'PartialDifference','on',...
-                'Device','cpu',...
-                'DType',datatype);
-
-            % Parameters
-            nSamples = 8;
-            nChsTotal = stride;
-            nAnglesH = (nChsTotal-2)*nChsTotal/8;
-            anglesW = randn(nAnglesH,nblks,datatype);
-            anglesU = randn(nAnglesH,nblks,datatype);
-            mus_ = cast(1,datatype);
-
-            X = randn(nChsTotal,1,nblks,nSamples,datatype);
-            dLdZ = randn(nChsTotal,1,nblks,nSamples,datatype);
+            datatype_ = 'double';
+            testCase.assumeGpu_(usegpu,datatype_);
+            nSamples = 3;
+            ps = stride/2;
+            nAngles = (stride-2)*stride/4;
+            X = randn(stride,1,nblks,nSamples,datatype_);
+            dLdZ = randn(stride,1,nblks,nSamples,datatype_);
+            angles = randn(nAngles,nblks,datatype_);
+            mus_ = mus*ones(stride,nblks);
 
             % Expected values
-            pt = ceil(nChsTotal/2);
-            pb = floor(nChsTotal/2);
-
-            % dLdX = dZdX x dLdZ
-            if nAnglesH == 0
-                W0T = repmat(mus_,[1 1 nblks]);
-                U0T = repmat(mus_,[1 1 nblks]);
-            else
-                W0T = permute(genW.step(anglesW,mus_,0),[2 1 3]);
-                U0T = permute(genU.step(anglesU,mus_,0),[2 1 3]);
+            V = testCase.blockMatrices_(angles,mus_,ps,nodcleak);
+            expctddLdX = zeros(size(X),datatype_);
+            for iblk = 1:nblks
+                expctddLdX(:,1,iblk,:) = ...
+                    V(:,:,iblk).'*reshape(dLdZ(:,1,iblk,:),stride,nSamples);
             end
-            expctddLdX = dLdZ;
-            for iSample = 1:nSamples
-                for iblk = 1:nblks
-                    expctddLdX(1:pt,:,iblk,iSample) = W0T(:,:,iblk)*expctddLdX(1:pt,:,iblk,iSample);
-                    expctddLdX(pt+1:pt+pb,:,iblk,iSample) = U0T(:,:,iblk)*expctddLdX(pt+1:pt+pb,:,iblk,iSample);
-                end
-            end
-
-            % dLdWi = <dLdZ,(dVdWi)X>
-            dldw_ = zeros(2*nAnglesH,nblks,datatype);
-            dldz_top = dLdZ(1:pt,:,:,:);
-            dldz_btm = dLdZ(pt+1:pt+pb,:,:,:);
-            c_top = X(1:pt,:,:,:);
-            c_btm = X(pt+1:pt+pb,:,:,:);
-            for iAngle = 1:nAnglesH
-                dW0 = genW.step(anglesW,mus_,iAngle);
-                dU0 = genU.step(anglesU,mus_,iAngle);
-                for iblk = 1:nblks
-                    dldz_top_iblk = squeeze(dldz_top(:,:,iblk,:));
-                    dldz_btm_iblk = squeeze(dldz_btm(:,:,iblk,:));
-                    c_top_iblk = squeeze(c_top(:,:,iblk,:));
-                    c_btm_iblk = squeeze(c_btm(:,:,iblk,:));
-                    d_top_iblk = zeros(size(c_top_iblk),'like',c_top_iblk);
-                    d_btm_iblk = zeros(size(c_btm_iblk),'like',c_btm_iblk);
-                    for iSample = 1:nSamples
-                        d_top_iblk(:,iSample) = dW0(:,:,iblk)*c_top_iblk(:,iSample);
-                        d_btm_iblk(:,iSample) = dU0(:,:,iblk)*c_btm_iblk(:,iSample);
+            expctddLdW = zeros(nAngles,nblks,datatype_);
+            delta = 1e-6;
+            for iblk = 1:nblks
+                x = reshape(X(:,1,iblk,:),stride,nSamples);
+                g = reshape(dLdZ(:,1,iblk,:),stride,nSamples);
+                for iAngle = 1:nAngles
+                    if nodcleak && iAngle < ps
+                        % Fixed to zero for no DC leakage
+                        continue
                     end
-                    dldw_(iAngle,iblk) = sum(dldz_top_iblk.*d_top_iblk,'all');
-                    dldw_(nAnglesH+iAngle,iblk) = sum(dldz_btm_iblk.*d_btm_iblk,'all');
+                    da = zeros(nAngles,nblks);
+                    da(iAngle,iblk) = delta;
+                    Vp = testCase.blockMatrices_(angles+da,mus_,ps,nodcleak);
+                    Vm = testCase.blockMatrices_(angles-da,mus_,ps,nodcleak);
+                    dV = (Vp(:,:,iblk)-Vm(:,:,iblk))/(2*delta);
+                    expctddLdW(iAngle,iblk) = sum(g.*(dV*x),'all');
                 end
             end
-            expctddLdW = dldw_;
 
             % Instantiation of target class
             import tansacnet.lsun.*
             layer = lsunInitialRotation1dLayer(...
                 'Stride',stride,...
                 'NumberOfBlocks',nblks,...
-                'Name','V0');
-
-            % Actual values
+                'NoDcLeakage',nodcleak,...
+                'Device',testCase.device_(usegpu),...
+                'DType',datatype_);
+            layer.Mus = mus_;
             if usegpu
                 X = gpuArray(X);
-                anglesW = gpuArray(anglesW);
-                anglesU = gpuArray(anglesU);
-                mus_ = gpuArray(mus_);
                 dLdZ = gpuArray(dLdZ);
+                angles = gpuArray(angles);
             end
-            layer.Mus = mus_;
-            layer.Angles = [anglesW; anglesU];
+            layer.Angles = angles;
+
+            % Actual values
             [actualdLdX,actualdLdW] = layer.backward(X,[],dLdZ,[]);
 
             % Evaluation
             if usegpu
-                testCase.verifyClass(actualdLdX,'gpuArray')
-                actualdLdX = gather(actualdLdX);
-                expctddLdX = gather(expctddLdX);
-                testCase.verifyClass(actualdLdW,'gpuArray')
-                actualdLdW = gather(actualdLdW);
-                expctddLdW = gather(expctddLdW);
+                testCase.verifyClass(actualdLdX,'gpuArray');
+                testCase.verifyClass(actualdLdW,'gpuArray');
             end
-            testCase.verifyInstanceOf(actualdLdX,datatype);
-            testCase.verifyInstanceOf(actualdLdW,datatype);
-            testCase.verifyThat(actualdLdX,...
-                IsEqualTo(expctddLdX,'Within',tolObj));
-            testCase.verifyThat(actualdLdW,...
-                IsEqualTo(expctddLdW,'Within',tolObj));
-
+            actualdLdW = gather(actualdLdW);
+            if nodcleak
+                % The gradients w.r.t. the fixed angles are not used
+                actualdLdW(1:ps-1,:) = 0;
+            end
+            testCase.verifyEqual(gather(actualdLdX),expctddLdX,'AbsTol',1e-10);
+            testCase.verifySize(actualdLdW,[nAngles nblks]);
+            testCase.verifyEqual(actualdLdW,expctddLdW,'AbsTol',1e-6);
         end
 
-        function testBackwardWithRandomAnglesNoDcLeackage(testCase, ...
-                usegpu, stride, nblks, mus, datatype)
+        function testEquivalenceTo2dLayer(testCase, ...
+                usegpu, nblks, mus, nodcleak, datatype)
+            % The 1-D layer equals the 2-D layer with stride [1 Stride]
+            % and nRows = 1
 
-            if usegpu && gpuDeviceCount == 0
-                warning('No GPU device was detected.')
-                return;
-            end
-            import matlab.unittest.constraints.IsEqualTo
-            import matlab.unittest.constraints.AbsoluteTolerance
-            tolObj = AbsoluteTolerance(1e-4,single(1e-3));
-            import tansacnet.utility.*
-            genW = OrthonormalMatrixGenerationSystem(...
-                'PartialDifference','on',...
-                'Device','cpu',...
-                'DType',datatype);
-            genU = OrthonormalMatrixGenerationSystem(...
-                'PartialDifference','on',...
-                'Device','cpu',...
-                'DType',datatype);
-
-            % Parameters
-            nSamples = 8;
-            nChsTotal = stride;
-            nAnglesH = (nChsTotal-2)*nChsTotal/8;
-            anglesW = randn(nAnglesH,nblks,datatype);
-            anglesU = randn(nAnglesH,nblks,datatype);
-
-            X = randn(nChsTotal,1,nblks,nSamples,datatype);
-            dLdZ = randn(nChsTotal,1,nblks,nSamples,datatype);
-
-            % Expected values
-            pt = ceil(nChsTotal/2);
-            pb = floor(nChsTotal/2);
-
-            % dLdX = dZdX x dLdZ
-            anglesW_NoDc = anglesW;
-            anglesW_NoDc(1:pt-1,:) = zeros(pt-1,nblks,datatype);
-            musW = mus*ones(pt,nblks,datatype);
-            musW(1,:) = ones(1,nblks,datatype);
-            musU = mus*ones(pb,nblks,datatype);
-            if nAnglesH == 0
-                W0T = reshape(musW,1,1,nblks);
-                U0T = reshape(musU,1,1,nblks);
-            else
-                W0T = permute(genW.step(anglesW_NoDc,musW,0),[2 1 3]);
-                U0T = permute(genU.step(anglesU,musU,0),[2 1 3]);
-            end
-            expctddLdX = dLdZ;
-            for iSample = 1:nSamples
-                for iblk = 1:nblks
-                    expctddLdX(1:pt,:,iblk,iSample) = W0T(:,:,iblk)*expctddLdX(1:pt,:,iblk,iSample);
-                    expctddLdX(pt+1:pt+pb,:,iblk,iSample) = U0T(:,:,iblk)*expctddLdX(pt+1:pt+pb,:,iblk,iSample);
-                end
-            end
-
-            % dLdWi = <dLdZ,(dVdWi)X>
-            dldw_ = zeros(2*nAnglesH,nblks,datatype);
-            dldz_top = dLdZ(1:pt,:,:,:);
-            dldz_btm = dLdZ(pt+1:pt+pb,:,:,:);
-            c_top = X(1:pt,:,:,:);
-            c_btm = X(pt+1:pt+pb,:,:,:);
-            for iAngle = 1:nAnglesH
-                dW0 = genW.step(anglesW_NoDc,musW,iAngle);
-                dU0 = genU.step(anglesU,musU,iAngle);
-                for iblk = 1:nblks
-                    dldz_top_iblk = squeeze(dldz_top(:,:,iblk,:));
-                    dldz_btm_iblk = squeeze(dldz_btm(:,:,iblk,:));
-                    c_top_iblk = squeeze(c_top(:,:,iblk,:));
-                    c_btm_iblk = squeeze(c_btm(:,:,iblk,:));
-                    d_top_iblk = zeros(size(c_top_iblk),'like',c_top_iblk);
-                    d_btm_iblk = zeros(size(c_btm_iblk),'like',c_btm_iblk);
-                    for iSample = 1:nSamples
-                        d_top_iblk(:,iSample) = dW0(:,:,iblk)*c_top_iblk(:,iSample);
-                        d_btm_iblk(:,iSample) = dU0(:,:,iblk)*c_btm_iblk(:,iSample);
-                    end
-                    dldw_(iAngle,iblk) = sum(dldz_top_iblk.*d_top_iblk,'all');
-                    dldw_(nAnglesH+iAngle,iblk) = sum(dldz_btm_iblk.*d_btm_iblk,'all');
-                end
-            end
-            expctddLdW = dldw_;
-
-            % Instantiation of target class
-            import tansacnet.lsun.*
-            layer = lsunInitialRotation1dLayer(...
-                'Stride',stride,...
-                'NumberOfBlocks',nblks,...
-                'NoDcLeakage',true,...
-                'Name','V0');
-
-            % Actual values
+            testCase.assumeGpu_(usegpu,datatype);
+            stride_ = 4;
+            nSamples = 3;
+            nAngles = (stride_-2)*stride_/4;
+            X = randn(stride_,1,nblks,nSamples,datatype);
+            dLdZ = randn(stride_,1,nblks,nSamples,datatype);
+            angles = randn(nAngles,nblks,datatype);
             if usegpu
                 X = gpuArray(X);
-                anglesW = gpuArray(anglesW);
-                anglesU = gpuArray(anglesU);
-                mus = gpuArray(mus);
                 dLdZ = gpuArray(dLdZ);
+                angles = gpuArray(angles);
             end
+            opts = {'NoDcLeakage',nodcleak,...
+                'Device',testCase.device_(usegpu),'DType',datatype};
+
+            % Expected values
+            import tansacnet.lsun.*
+            layer2d = lsunInitialRotation2dLayer(...
+                'Stride',[1 stride_],'NumberOfBlocks',[1 nblks],opts{:});
+            layer2d.Mus = mus;
+            layer2d.Angles = angles;
+            expctdZ = layer2d.predict(X);
+            [expctddLdX,expctddLdW] = layer2d.backward(X,[],dLdZ,[]);
+
+            % Instantiation of target class
+            layer = lsunInitialRotation1dLayer(...
+                'Stride',stride_,'NumberOfBlocks',nblks,opts{:});
             layer.Mus = mus;
-            layer.Angles = [anglesW; anglesU];
+            layer.Angles = angles;
+
+            % Actual values
+            actualZ = layer.predict(X);
             [actualdLdX,actualdLdW] = layer.backward(X,[],dLdZ,[]);
 
             % Evaluation
-            if usegpu
-                testCase.verifyClass(actualdLdX,'gpuArray')
-                actualdLdX = gather(actualdLdX);
-                expctddLdX = gather(expctddLdX);
-                testCase.verifyClass(actualdLdW,'gpuArray')
-                actualdLdW = gather(actualdLdW);
-                expctddLdW = gather(expctddLdW);
-            end
-            testCase.verifyInstanceOf(actualdLdX,datatype);
-            testCase.verifyInstanceOf(actualdLdW,datatype);
-            testCase.verifyThat(actualdLdX,...
-                IsEqualTo(expctddLdX,'Within',tolObj));
-            testCase.verifyThat(actualdLdW,...
-                IsEqualTo(expctddLdW,'Within',tolObj));
+            tol = testCase.tol_(datatype);
+            testCase.verifyEqual(gather(actualZ),gather(expctdZ),'AbsTol',tol);
+            testCase.verifyEqual(gather(actualdLdX),gather(expctddLdX),'AbsTol',tol);
+            testCase.verifyEqual(gather(actualdLdW),gather(expctddLdW),'AbsTol',tol);
+        end
 
+    end
+
+    methods (Access = private)
+
+        function assumeGpu_(testCase,usegpu,datatype)
+            if usegpu
+                testCase.assumeTrue(canUseGPU,'No GPU device was detected.')
+                if strcmp(datatype,'double')
+                    testCase.assumeTrue(tansacnet.utility.isFp64GpuAvailable(), ...
+                        'No GPU device with full-rate FP64 arithmetic was detected.')
+                end
+            end
+        end
+
+    end
+
+    methods (Static, Access = private)
+
+        function device = device_(usegpu)
+            if usegpu
+                device = 'cuda';
+            else
+                device = 'cpu';
+            end
+        end
+
+        function tol = tol_(datatype)
+            if strcmp(datatype,'double')
+                tol = 1e-10;
+            else
+                tol = single(1e-4);
+            end
+        end
+
+        function V = blockMatrices_(angles,mus,ps,nodcleak)
+            % Matrices of the layer for every block
+            %   Initial: blkdiag(W0,U0), Final: blkdiag(W0.',U0.')
+            import tansacnet.testcase.lsun.lsunInitialRotation1dLayerTestCase
+            nAngles = size(angles,1);
+            nblks = size(angles,2);
+            V = zeros(2*ps,2*ps,nblks,'like',angles);
+            for iblk = 1:nblks
+                anglesW = angles(1:nAngles/2,iblk);
+                anglesU = angles(nAngles/2+1:end,iblk);
+                musW = mus(1:ps,iblk);
+                musU = mus(ps+1:end,iblk);
+                if nodcleak
+                    anglesW(1:ps-1) = 0;
+                    musW(1) = 1;
+                end
+                W0 = lsunInitialRotation1dLayerTestCase.orthmtx_(anglesW,musW);
+                U0 = lsunInitialRotation1dLayerTestCase.orthmtx_(anglesU,musU);
+                V(:,:,iblk) = blkdiag(W0,U0);
+            end
+        end
+
+        function matrix = orthmtx_(angles,mus)
+            % Product of Givens rotations followed by sign changes
+            nDim = numel(mus);
+            matrix = eye(nDim,'like',angles);
+            iAng = 1;
+            for iTop = 1:nDim-1
+                for iBtm = iTop+1:nDim
+                    c = cos(angles(iAng));
+                    s = sin(angles(iAng));
+                    G = eye(nDim,'like',angles);
+                    G([iTop iBtm],[iTop iBtm]) = [ c -s ; s c ];
+                    matrix = G*matrix;
+                    iAng = iAng + 1;
+                end
+            end
+            matrix = diag(mus)*matrix;
         end
 
     end

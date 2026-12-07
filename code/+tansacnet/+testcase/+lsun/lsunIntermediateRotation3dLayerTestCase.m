@@ -76,7 +76,7 @@ classdef lsunIntermediateRotation3dLayerTestCase < matlab.unittest.TestCase
             
             % Expected values
             expctdName = 'Vn~';
-            %expctdMode = 'Synthesis';
+            expctdMode = 'Synthesis';
      
             device_ = ["cpu", "cuda"];
             expctdDevice = device_(usegpu+1);
@@ -92,11 +92,13 @@ classdef lsunIntermediateRotation3dLayerTestCase < matlab.unittest.TestCase
             
             % Actual values
             actualName = layer.Name;
+            actualMode = layer.Mode;
             actualDevice = layer.Device;
             actualDType = layer.DType;
 
             % Evaluation
             testCase.verifyEqual(actualName,expctdName);
+            testCase.verifyEqual(actualMode,expctdMode);
             testCase.verifyEqual(actualDevice,expctdDevice);
             testCase.verifyEqual(actualDType,expctdDType);  
             
@@ -105,9 +107,9 @@ classdef lsunIntermediateRotation3dLayerTestCase < matlab.unittest.TestCase
         function testPredictGrayscale(testCase, ...
                 usegpu, stride, nrows, ncols, nlays, mus, datatype)
 
-            if usegpu && gpuDeviceCount == 0
-                warning('No GPU device was detected.')
-                return;
+            if usegpu
+                testCase.assumeTrue(tansacnet.utility.isGpuAvailable(datatype), ...
+                    'No GPU device supporting '+string(datatype)+' was detected.')
             end
 
             import matlab.unittest.constraints.IsEqualTo
@@ -165,9 +167,9 @@ classdef lsunIntermediateRotation3dLayerTestCase < matlab.unittest.TestCase
         function testPredictGrayscaleWithDeviceAndDType(testCase, ...
                 usegpu, stride, nrows, ncols, nlays, mus, datatype)
             
-            if usegpu && gpuDeviceCount == 0
-                warning('No GPU device was detected.')
-                return;
+            if usegpu
+                testCase.assumeTrue(tansacnet.utility.isGpuAvailable(datatype), ...
+                    'No GPU device supporting '+string(datatype)+' was detected.')
             end
             
             import matlab.unittest.constraints.IsEqualTo
@@ -234,9 +236,9 @@ classdef lsunIntermediateRotation3dLayerTestCase < matlab.unittest.TestCase
         function testPredictGrayscaleWithRandomAngles(testCase, ...
                 usegpu, stride, nrows, ncols, nlays, mus, datatype)
 
-            if usegpu && gpuDeviceCount == 0
-                warning('No GPU device was detected.')
-                return;
+            if usegpu
+                testCase.assumeTrue(tansacnet.utility.isGpuAvailable(datatype), ...
+                    'No GPU device supporting '+string(datatype)+' was detected.')
             end
             if usegpu
                 device_ = "cuda";
@@ -305,9 +307,9 @@ classdef lsunIntermediateRotation3dLayerTestCase < matlab.unittest.TestCase
         function testPredictGrayscaleAnalysisMode(testCase, ...
                 usegpu, stride, nrows, ncols, nlays, mus, datatype)
 
-            if usegpu && gpuDeviceCount == 0
-                warning('No GPU device was detected.')
-                return;
+            if usegpu
+                testCase.assumeTrue(tansacnet.utility.isGpuAvailable(datatype), ...
+                    'No GPU device supporting '+string(datatype)+' was detected.')
             end
             if usegpu
                 device_ = "cuda";
@@ -382,9 +384,9 @@ classdef lsunIntermediateRotation3dLayerTestCase < matlab.unittest.TestCase
         function testBackwardGrayscale(testCase, ...
                 usegpu, stride, nrows, ncols, nlays, mus, datatype)
             
-            if usegpu && gpuDeviceCount == 0
-                warning('No GPU device was detected.')
-                return;
+            if usegpu
+                testCase.assumeTrue(tansacnet.utility.isGpuAvailable(datatype), ...
+                    'No GPU device supporting '+string(datatype)+' was detected.')
             end
             if usegpu
                 device_ = "cuda";
@@ -483,9 +485,9 @@ classdef lsunIntermediateRotation3dLayerTestCase < matlab.unittest.TestCase
         function testBackwardGrayscaleWithDeviceAndDType(testCase, ...
                 usegpu, stride, nrows, ncols, nlays, mus, datatype)
             
-            if usegpu && gpuDeviceCount == 0
-                warning('No GPU device was detected.')
-                return;
+            if usegpu
+                testCase.assumeTrue(tansacnet.utility.isGpuAvailable(datatype), ...
+                    'No GPU device supporting '+string(datatype)+' was detected.')
             end
 
             device_ = ["cpu", "cuda"];      
@@ -589,9 +591,9 @@ classdef lsunIntermediateRotation3dLayerTestCase < matlab.unittest.TestCase
         function testBackwardGrayscaleWithRandomAngles(testCase, ...
                 usegpu, stride, nrows, ncols, nlays, mus, datatype)
     
-            if usegpu && gpuDeviceCount == 0
-                warning('No GPU device was detected.')
-                return;
+            if usegpu
+                testCase.assumeTrue(tansacnet.utility.isGpuAvailable(datatype), ...
+                    'No GPU device supporting '+string(datatype)+' was detected.')
             end
             if usegpu
                 device_ = "cuda";
@@ -689,9 +691,9 @@ classdef lsunIntermediateRotation3dLayerTestCase < matlab.unittest.TestCase
         function testBackwardGrayscaleAnalysisMode(testCase, ...
                 usegpu, stride, nrows, ncols, nlays, mus, datatype)
 
-            if usegpu && gpuDeviceCount == 0
-                warning('No GPU device was detected.')
-                return;
+            if usegpu
+                testCase.assumeTrue(tansacnet.utility.isGpuAvailable(datatype), ...
+                    'No GPU device supporting '+string(datatype)+' was detected.')
             end
             if usegpu
                 device_ = "cuda";
@@ -788,6 +790,30 @@ classdef lsunIntermediateRotation3dLayerTestCase < matlab.unittest.TestCase
                 IsEqualTo(expctddLdX,'Within',tolObj));
             testCase.verifyThat(actualdLdW,...
                 IsEqualTo(expctddLdW,'Within',tolObj));
+        end
+
+
+        function testPredictInvalidMode(testCase, stride)
+
+            % Parameters
+            nrows_ = 2;
+            ncols_ = 2;
+            nlays_ = 2;
+            nSamples = 1;
+            nChsTotal = prod(stride);
+            X = zeros(nChsTotal,nrows_,ncols_,nlays_,nSamples);
+
+            % Instantiation of target class
+            import tansacnet.lsun.*
+            layer = lsunIntermediateRotation3dLayer(...
+                'Stride',stride,...
+                'NumberOfBlocks',[nrows_ ncols_ nlays_],...
+                'Mode','InvalidMode',...
+                'Device','cpu');
+
+            % Evaluation
+            testCase.verifyError(@() layer.predict(X),...
+                'LsunLayer:InvalidMode');
         end
 
     end
