@@ -5,6 +5,10 @@
 --- code/setpath.m
 -- (Minor) Renamed the live script code/examples/lsun/burgerseq.m to lsunburgerseq.m, which differed from code/examples/tddmd/burgerseq.m of the same name
 --- code/examples/lsun/lsunburgerseq.m
+-- (Minor) Added the mask layers of LSUN coefficients to the package, which were copied as maskLayer and mask1dLayer in the example folders, and let the examples use them
+--- tansacnet.lsun.lsunMask1dLayer
+--- tansacnet.lsun.lsunMask2dLayer
+--- code/examples/lsun, code/examples/pidmd, code/examples/tddmd
 -- (Minor) Relaxed atol of the single-precision PyTorch tests with random inputs to 1e-5 and built the expected matrices of the double-precision finite-difference tests in double, which made the tests fail at random
 --- code/python/torch_tansacnet/test_*.py
 
