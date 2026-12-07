@@ -1,5 +1,13 @@
 * Release notes on Tangent Space Adaptive Control Networks (TanSacNet) Package
 
+- Unreleased (after v0.3.0)
+-- (Minor) Let setpath work from any current folder by taking the folder of setpath.m as the root, so that the package also works when installed as an add-on with all its folders on the path
+--- code/setpath.m
+-- (Minor) Renamed the live script code/examples/lsun/burgerseq.m to lsunburgerseq.m, which differed from code/examples/tddmd/burgerseq.m of the same name
+--- code/examples/lsun/lsunburgerseq.m
+-- (Minor) Relaxed atol of the single-precision PyTorch tests with random inputs to 1e-5 and built the expected matrices of the double-precision finite-difference tests in double, which made the tests fail at random
+--- code/python/torch_tansacnet/test_*.py
+
 - v0.3.0
 -- (Major) Added the boundary operation 'Termination' to the 2-D and 3-D intermediate rotation layers, in addition to the default 'Circular'
    In 'Termination', the rotation matrices of the boundary blocks are fixed to -I and their angle gradients are zero, so that no coefficients wrap around to the opposite boundary. The properties BoundaryOperation and Direction are added.
