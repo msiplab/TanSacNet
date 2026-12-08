@@ -13,7 +13,7 @@ classdef lsunInitialRotation1dLayerTestCase < matlab.unittest.TestCase
     %
     % Requirements: MATLAB R2022b
     %
-    % Copyright (c) 2026, Shogo MURAMATSU
+    % Copyright (c) 2026, Motoyasu SUZUKI and Shogo MURAMATSU
     %
     % All rights reserved.
     %
