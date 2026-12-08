@@ -9,7 +9,7 @@ classdef lsunAtomExtension1dLayer < nnet.layer.Layer %#codegen
     %
     % Requirements: MATLAB R2022b
     %
-    % Copyright (c) 2026, Shogo MURAMATSU
+    % Copyright (c) 2026, Motoyasu SUZUKI and Shogo MURAMATSU
     %
     % All rights reserved.
     %
