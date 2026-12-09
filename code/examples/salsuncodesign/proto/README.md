@@ -267,6 +267,29 @@ network of 1600 epochs, 0.9999 times that of the model), in 0.0488 s per
 frame including MATLAB (`build_fhd3_sh.sh` measured alike: 0.0508 s), with
 64.7 W of board power under load: 3.16 J per frame (3.29 J).
 
+With the band buffers A and B in two banks (the first and the second half
+of the coefficients of a block, 256 bits each), the IDCT of a band during
+the DCT of the next (`idctAndDct`), and the coefficients, the Givens
+rotations, the DCT, the IDCT and the atom extension in fixed point (the
+coefficients in [18 15], rounded after every rotation and transform; the
+pixels in [18 17], the cosines and sines in [18 16]: one DSP per product;
+`COEF_W` and `COEF_I` of `band_df.h`), `build_fhd3_fx.sh` (three units)
+runs at 300 MHz (WNS -0.001 ns, 299.9 MHz after the scaling of v++), with
+90 k LUT, 119 k registers, 1118 DSP, 307 BRAM and 56 URAM per unit after
+routing. By the HLS (one unit, the same flow) the LUT fall from 231 k to
+190 k, the registers from 312 k to 221 k and the DSP from 1419 to 1109
+(the rotations, the DCT and IDCT, the atom extension and the gather). In a
+model of the rotations and the DCT in MATLAB (three frames of FHD), 18
+bits of the coefficients give 1.0008 times the MSE of single precision,
+16 bits 1.012 times. On the card the output is within 0.0020 of the
+fixed-point model (MSE of the test frames 3.669e-6, 1.0008 times that of
+the model), in 0.0478 s per frame including MATLAB, with 60.5 W of board
+power under load: 2.89 J per frame (3.16 J with `build_fhd3_qd.sh`). The
+range of the coefficients (+-4) is that of the test frames (at most 1.28,
+with a guard bit): for images of a larger range (the DC coefficient of a
+bright block of [0, 1] reaches 4), one more integer bit (`-DCOEF_I=4`) is
+needed.
+
 What did not route, or did not synthesize (Vitis 2024.1):
 
 - Four units. With the URAM of a unit below the 128 of SLR1, the block
@@ -288,7 +311,8 @@ What did not route, or did not synthesize (Vitis 2024.1):
   The first overlap added to the three units above, without any of the
   changes made for four units, failed likewise (peak congestion 98 %,
   about 64 k overlapping nodes left, at A of one unit and the FC of
-  another).
+  another). With A and B in two banks and the fixed point above, it routes
+  (`build_fhd3_fx.sh`).
 - Vitis HLS crashed (segmentation fault in the loop flatten cost model)
   with the second overlap and some choices of URAM for the FIFOs, and with
   LUTRAM bindings of the buffers of the rotations or of the AXI ports.

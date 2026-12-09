@@ -51,6 +51,12 @@
 #ifndef ROT_L
 #define ROT_L 5                   // columns of the band rotated at a time
 #endif
+#ifndef COEF_W
+#define COEF_W 18                 // bits of a coefficient (fixed point)
+#endif
+#ifndef COEF_I
+#define COEF_I 3                  // of them integer bits (with the sign)
+#endif
 #ifndef QMEM_DDR
 #define QMEM_DDR 0                // 1: the angles of the band in DDR (the qmem argument), not URAM
 #endif
@@ -107,8 +113,27 @@ constexpr int NPRM = P_CTR + (NSTAGES + 1) * NROT + NROT_LAST;   // 515
 // stats_out is cleared), NEST x NDEC values twice each
 constexpr int NSTATS = NEST * NDEC;
 
+// The coefficients in fixed point: COEF_W bits, COEF_I of them integer
+// bits with the sign ([18 15]: max |coefficient| 1.28 of the test frames
+// with a guard bit; 0.08 % more MSE than in single precision), rounded
+// after every Givens rotation and transform; the pixels in [18 17], the
+// cosines and sines in [18 16] (one DSP per product)
+typedef ap_fixed<COEF_W, COEF_I> coef_t;
+typedef ap_fixed<COEF_W, COEF_I, AP_RND, AP_WRAP> coef_r_t;    // rounded (rotations keep the norm)
+typedef ap_fixed<COEF_W, COEF_I, AP_RND, AP_SAT> coef_rs_t;    // rounded, saturated
+typedef ap_fixed<18, 1, AP_RND, AP_SAT> pix_t;
+typedef ap_fixed<18, 2, AP_RND, AP_SAT> cs_t;
+typedef ap_fixed<18, 1, AP_RND, AP_SAT> cvh_t;                 // the DCT matrix (|Cvh| < 1/2)
+
 struct blk_t {                    // the coefficients of a block
-    float v[NDEC];
+    coef_t v[NDEC];
+};
+// The band buffers A and B in two banks of 256 bits: the first and the
+// second half of the coefficients of each block (one 512-bit URAM array of
+// two ports congested the routing at its ports)
+constexpr int NHALF = NDEC / 2;
+struct half_t {
+    coef_t v[NHALF];
 };
 typedef ap_fixed<18, 1> q_t;      // angle / pi
 typedef ap_fixed<20, 2> stab_t;   // sin(pi i/1024), i = 0..2048 (sin_table.h)

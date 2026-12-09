@@ -35,23 +35,24 @@ const int GBTM[NROT] = {1, 2, 3, 4, 5, 6, 7, 2, 3, 4, 5, 6, 7, 3, 4, 5, 6, 7, 4,
 
 // The sign parameters (mus) are +-1 and the mask 0 or 1: they are applied
 // as sign flips and zeros, which equal the products
-float flip(bool neg, float v)
+coef_t flip(bool neg, coef_t v)
 {
-    return neg ? -v : v;
+    return neg ? coef_t(-v) : v;
 }
 
 // Givens rotation of channels t and bt of a half (h: the antisymmetric
 // one) of a block, [c -s; s c] or its transpose. Every channel is read
 // once, and written (if en) only where it changes, so that every channel
 // memory has one read and one write per cycle
-void givens(float v[NDEC], bool h, int t, int bt, float c, float s, bool transposed, bool en)
+void givens(coef_t v[NDEC], bool h, int t, int bt, cs_t c, cs_t s, bool transposed, bool en)
 {
     const int it = (h ? PS : 0) + t, ib = (h ? PS : 0) + bt;
-    float x[NDEC];
+    coef_t x[NDEC];
     for (int j = 0; j < NDEC; j++) x[j] = v[j];
-    const float vt = x[it], vb = x[ib];
-    const float nt = transposed ? c * vt + s * vb : c * vt - s * vb;
-    const float nb = transposed ? c * vb - s * vt : s * vt + c * vb;
+    const coef_t vt = x[it], vb = x[ib];
+    const cs_t sn = transposed ? cs_t(-s) : s;      // the transpose: the angle negated
+    const coef_r_t nt = c * vt - sn * vb;
+    const coef_r_t nb = sn * vt + c * vb;
     for (int j = 0; j < NDEC; j++) {
         if (en && (j == it || j == ib)) v[j] = (j == it) ? nt : nb;
     }
@@ -63,16 +64,41 @@ int wrap(int i, int n)
 }
 
 // sin(pi q) and cos(pi q) from the table (sin_table.h) interpolated linearly
-float sinpi(q_t q)
+// a block of a band buffer, from or to its two banks
+blk_t ld(const half_t L[NBLK], const half_t H[NBLK], int i)
+{
+#pragma HLS INLINE
+    const half_t l = L[i], h = H[i];
+    blk_t b;
+    for (int j = 0; j < NHALF; j++) {
+        b.v[j] = l.v[j];
+        b.v[NHALF + j] = h.v[j];
+    }
+    return b;
+}
+
+void st(half_t L[NBLK], half_t H[NBLK], int i, const blk_t &b)
+{
+#pragma HLS INLINE
+    half_t l, h;
+    for (int j = 0; j < NHALF; j++) {
+        l.v[j] = b.v[j];
+        h.v[j] = b.v[NHALF + j];
+    }
+    L[i] = l;
+    H[i] = h;
+}
+
+cs_t sinpi(q_t q)
 {
     const ap_uint<18> u = q.range(17, 0);      // (q mod 2) * 2^17
     const ap_uint<11> i = u >> 7;
     const ap_uint<7> fr = u & 127;
     const stab_t t0 = SIN_TABLE[i], t1 = SIN_TABLE[i + 1];
     const ap_fixed<32, 2> s = t0 + (t1 - t0) * fr / 128;
-    return (float)s;
+    return cs_t(s);
 }
-float cospi(q_t q)
+cs_t cospi(q_t q)
 {
     q_t h = 0.5;
     q_t qq = q + h;                            // wraps into [-1, 1)
@@ -145,16 +171,17 @@ void requestColumn(hls::burst_maxi<float> &src, int c, int row0)
 // 200 cycles each), and the pixels of a column are read while the blocks
 // of the previous one are transformed (two buffers)
 static_assert(MX * MY == NDEC, "a column of pixels takes as many cycles as its coefficients");
-void blockDct(hls::burst_maxi<float> src, const float prm[NPRM], int r0, blk_t Y[NBLK])
+void blockDct(hls::burst_maxi<float> src, const float prm[NPRM], int r0, half_t YL[NBLK], half_t YH[NBLK], bool en)
 {
-    float cvh[NDEC][NDEC];
+    if (!en) return;
+    cvh_t cvh[NDEC][NDEC];
 #pragma HLS ARRAY_PARTITION variable = cvh type = complete dim = 2
     for (int i = 0; i < NDEC * NDEC; i++) {
 #pragma HLS PIPELINE II = 1
-        cvh[i % NDEC][i / NDEC] = prm[P_CVH + i];        // Cvh(k,n) at k + 16 n
+        cvh[i % NDEC][i / NDEC] = cvh_t(prm[P_CVH + i]);   // Cvh(k,n) at k + 16 n
     }
     // two buffers, a bank per pixel of a block (iv + ih MY), a word per block row
-    float px[2][NDEC][SUBROWS];
+    pix_t px[2][NDEC][SUBROWS];
 #pragma HLS ARRAY_PARTITION variable = px type = complete dim = 1
 #pragma HLS ARRAY_PARTITION variable = px type = complete dim = 2
     const int row0 = wrap(r0 - HALO, NROWS) * MY;
@@ -167,7 +194,7 @@ columns:
         const int next0 = (c + 1) * MX * SZY;  // the first pixel column of the next block column
         int ih = 0, i = 0;                     // the pixel read: column ih, row i of the band
         int r = 0, k = 0;                      // the coefficient: k of block row r (column c - 1)
-        float yv[NDEC];
+        coef_t yv[NDEC];
 #pragma HLS ARRAY_PARTITION variable = yv type = complete
     step:
         for (int t = 0; t < SUBROWS * NDEC; t++) {
@@ -183,15 +210,15 @@ columns:
                     src.read_request(base, n2);
                 }
             }
-            if (c < NCOLS) px[wb][i % MY + ih * MY][i / MY] = src.read();
+            if (c < NCOLS) px[wb][i % MY + ih * MY][i / MY] = pix_t(src.read());
             if (c > 0) {
-                float acc = 0.0f;
+                ap_fixed<40, 6> acc = 0;
                 for (int j = 0; j < NDEC; j++) acc += cvh[k][j] * px[1 - wb][j][r];
-                yv[k] = acc;
+                yv[k] = coef_rs_t(acc);
                 if (k == NDEC - 1) {
                     blk_t y;
                     for (int j = 0; j < NDEC; j++) y.v[j] = yv[j];
-                    Y[(c - 1) * SUBROWS + r] = y;
+                    st(YL, YH, (c - 1) * SUBROWS + r, y);
                 }
             }
             if (i == SUBROWS * MY - 1) { i = 0; ih++; } else { i++; }
@@ -204,25 +231,25 @@ columns:
 // the pixels of a column are transformed while those of the previous one
 // are stored. The transform sends the pixels in the order of the frame
 // (pixel column ih, then the rows), reading a block once per pixel column
-void idctTransform(const blk_t Y[NBLK], const float prm[NPRM], hls::stream<float> &pixels)
+void idctTransform(const half_t YL[NBLK], const half_t YH[NBLK], const float prm[NPRM], hls::stream<float> &pixels)
 {
-    float cvh[NDEC][NDEC];
+    cvh_t cvh[NDEC][NDEC];
 #pragma HLS ARRAY_PARTITION variable = cvh type = complete dim = 1
     for (int i = 0; i < NDEC * NDEC; i++) {
 #pragma HLS PIPELINE II = 1
-        cvh[i % NDEC][i / NDEC] = prm[P_CVH + i];
+        cvh[i % NDEC][i / NDEC] = cvh_t(prm[P_CVH + i]);
     }
     int c = 0, ih = 0, rr = 0, iv = 0;
 pixels:
     for (int i = 0; i < NCOLS * MX * BAND * MY; i++) {
 #pragma HLS PIPELINE II = 1
-        const blk_t y = Y[c * SUBROWS + HALO + rr];
+        const blk_t y = ld(YL, YH, c * SUBROWS + HALO + rr);
         const int n = ih * MY + iv;
-        float acc = 0.0f;
+        ap_fixed<40, 6> acc = 0;
         for (int k = 0; k < NDEC; k++) {
             acc += cvh[k][n] * y.v[k];
         }
-        pixels.write(acc);
+        pixels.write((float)pix_t(acc));
         if (iv == MY - 1) {
             iv = 0;
             if (rr == BAND - 1) {
@@ -254,19 +281,44 @@ columns:
         }
     }
 }
-void blockIdct(const blk_t Y[NBLK], const float prm[NPRM], int r0, float *dst)
+void blockIdctTasks(const half_t YL[NBLK], const half_t YH[NBLK], const float prm[NPRM], int r0, float *dst)
 {
 #pragma HLS DATAFLOW
     hls::stream<float, 2 * MX * BAND * MY> pixels;     // two columns
-    idctTransform(Y, prm, pixels);
+    idctTransform(YL, YH, prm, pixels);
     idctStore(pixels, r0, dst);
+}
+void blockIdct(const half_t YL[NBLK], const half_t YH[NBLK], const float prm[NPRM], int r0, float *dst, bool en)
+{
+    if (en) blockIdctTasks(YL, YH, prm, r0, dst);
+}
+
+// The inverse DCT of band rows rPrev (from B, if idct) and the DCT of band
+// rows r0 (to A, if dct) at the same time: the two use different buffers
+// and ports (dst, src), so that the inverse DCT of a band overlaps the DCT
+// of the next. prm and prm2 are two copies of the small parameters
+void idctAndDct(hls::burst_maxi<float> src, float *dst, const float prm[NPRM], const float prm2[NPRM],
+                const half_t BL[NBLK], const half_t BH[NBLK], half_t AL[NBLK], half_t AH[NBLK], int rPrev, int r0, bool idct, bool dct)
+{
+#pragma HLS DATAFLOW
+    blockIdct(BL, BH, prm2, rPrev, dst, idct);
+    blockDct(src, prm, r0, AL, AH, dct);
 }
 
 //---------------------------------------------------------------------------
 // Atom extension: the difference (target 1) or sum (target 2) half of each
 // block taken from the block shifted by [sv sh] (circular in the band rows
 // and the frame columns); target 0 copies the blocks
-void atomExtension(const blk_t Yin[NBLK], blk_t Yout[NBLK], int sv, int sh, int target)
+// (a + b) / 2 of two sums of coefficients, rounded: the bits of the sum
+// taken one integer bit lower
+typedef ap_fixed<COEF_W + 2, COEF_I + 2> sum2_t;
+coef_t halfOf(sum2_t v)
+{
+    ap_fixed<COEF_W + 2, COEF_I + 1> h;
+    h.range(COEF_W + 1, 0) = v.range(COEF_W + 1, 0);
+    return coef_rs_t(h);
+}
+void atomExtension(const half_t YinL[NBLK], const half_t YinH[NBLK], half_t YoutL[NBLK], half_t YoutH[NBLK], int sv, int sh, int target)
 {
 columns:
     for (int c = 0; c < NCOLS; c++) {
@@ -275,11 +327,11 @@ columns:
         for (int r = 0; r < SUBROWS; r++) {
 #pragma HLS PIPELINE II = 1
             const int rs = wrap(r - sv, SUBROWS);
-            const blk_t y = Yin[c * SUBROWS + r];
-            const blk_t z = Yin[cs * SUBROWS + rs];
+            const blk_t y = ld(YinL, YinH, c * SUBROWS + r);
+            const blk_t z = ld(YinL, YinH, cs * SUBROWS + rs);
             blk_t o;
             for (int j = 0; j < PS; j++) {
-                float ys, yd;
+                ap_fixed<COEF_W + 1, COEF_I + 1> ys, yd;
                 if (target == 1) {
                     ys = y.v[j] + y.v[PS + j];
                     yd = z.v[j] - z.v[PS + j];
@@ -287,10 +339,10 @@ columns:
                     ys = z.v[j] + z.v[PS + j];
                     yd = y.v[j] - y.v[PS + j];
                 }
-                o.v[j] = 0.5f * (ys + yd);
-                o.v[PS + j] = 0.5f * (ys - yd);
+                o.v[j] = halfOf(ys + yd);
+                o.v[PS + j] = halfOf(ys - yd);
             }
-            Yout[c * SUBROWS + r] = (target == 0) ? y : o;
+            st(YoutL, YoutH, c * SUBROWS + r, (target == 0) ? y : o);
         }
     }
 }
@@ -307,20 +359,20 @@ struct group_blk_t {              // the NB blocks of a group
 // neighbors times 2^LN_SCALE_BITS, rounded to the signal format (the
 // estimator normalizes them, est_df.h); forwards the blocks themselves to
 // the rotation
-sig_t toState(float v)
+sig_t toState(coef_t v)
 {
     const ap_fixed<18, 7 - LN_SCALE_BITS, AP_RND, AP_SAT> t = v;
     sig_t f;
     f.range(17, 0) = t.range(17, 0);
     return f;
 }
-void gather(const blk_t Y[NBLK], int s, bool synth, hls::stream<row_t> &features, hls::stream<blk_t> &blocks)
+void gather(const half_t YL[NBLK], const half_t YH[NBLK], int s, bool synth, hls::stream<row_t> &features, hls::stream<blk_t> &blocks)
 {
     if (synth) {            // the synthesis takes the blocks only (no estimator)
     all_blocks:
         for (int i = 0; i < NBLK; i++) {
 #pragma HLS PIPELINE II = 1
-            blocks.write(Y[i]);
+            blocks.write(ld(YL, YH, i));
         }
         return;
     }
@@ -335,14 +387,14 @@ columns:
             group_blk_t own;
         own_blocks:
             for (int b = 0; b < NB; b++) {
-                own.b[b] = Y[c * SUBROWS + g * NB + b];
+                own.b[b] = ld(YL, YH, c * SUBROWS + g * NB + b);
                 blocks.write(own.b[b]);
             }
             // The neighbors (iv, ih) with ih fastest, one feature row per
             // cycle over all of them: the blocks of the next neighbor are
             // read one per cycle in the first NB cycles of a neighbor
             for (int b = 0; b < NB; b++) {
-                nb[b] = Y[wrap(c - 1, NCOLS) * SUBROWS + wrap(g * NB + b - 1, SUBROWS)];
+                nb[b] = ld(YL, YH, wrap(c - 1, NCOLS) * SUBROWS + wrap(g * NB + b - 1, SUBROWS));
             }
         neighbors:
             // (iv, ih) of the next neighbor, from (0, 1)
@@ -350,7 +402,7 @@ columns:
 #pragma HLS PIPELINE II = 1
 #pragma HLS LOOP_TRIPCOUNT max = 135
                 if (n < 8 && j < NB) {
-                    nx[j] = Y[wrap(c - 1 + ih, NCOLS) * SUBROWS + wrap(g * NB + j - 1 + iv, SUBROWS)];
+                    nx[j] = ld(YL, YH, wrap(c - 1 + ih, NCOLS) * SUBROWS + wrap(g * NB + j - 1 + iv, SUBROWS));
                 }
                 row_t f;
                 for (int b = 0; b < NB; b++) {
@@ -395,7 +447,7 @@ q_t angleOf(const qword_t &w, int k, int b, qctr_t c)
 // qmem (per column the words of W, then of U), ctr their centers (W, U).
 // The same block comes again SUBROWS cycles later (the latency of a
 // rotation is below it for the bands of a frame)
-void rotateTile(float v[NLANE][SUBROWS][NDEC], const qword_t qa[NLANE][2 * NQ5 * NG],
+void rotateTile(coef_t v[NLANE][SUBROWS][NDEC], const qword_t qa[NLANE][2 * NQ5 * NG],
                 const qctr_t ctr[2][NROT], int s, int nc, bool transposed)
 {
 #pragma HLS INLINE
@@ -512,7 +564,7 @@ groups:
 // make them). Synthesis (synth): the sign flips, then the transposed
 // rotations (s = 0: the final rotation, W and U)
 void rotate(hls::stream<qword_t> &qwords, hls::stream<blk_t> &blocks, const float prm[NPRM], int s,
-            bool synth, blk_t Y[NBLK])
+            bool synth, half_t YL[NBLK], half_t YH[NBLK])
 {
     bool negIn[NDEC], negOut[NDEC], drop[NDEC];
 #pragma HLS ARRAY_PARTITION variable = negIn type = complete
@@ -532,7 +584,7 @@ void rotate(hls::stream<qword_t> &qwords, hls::stream<blk_t> &blocks, const floa
     loadCenters(prm, s, ctr[0], ctr[1]);
     qword_t qa[NLANE][2 * NQ5 * NG];      // the angles of the groups of a column, as in qmem
 #pragma HLS ARRAY_PARTITION variable = qa type = complete dim = 1
-    float v[NLANE][SUBROWS][NDEC];
+    coef_t v[NLANE][SUBROWS][NDEC];
 #pragma HLS ARRAY_PARTITION variable = v type = complete dim = 1
 #pragma HLS ARRAY_PARTITION variable = v type = complete dim = 3
     const int nw = qgWords(s), w0 = (s == 0) ? 0 : NQ5;
@@ -572,15 +624,15 @@ tiles:
                 for (int j = 0; j < PA; j++) {
                     o.v[j] = flip(negOut[j], v[l][r][j]);
                     if (zeroU && j > 0) {
-                        o.v[PS + j] = 0.0f;
+                        o.v[PS + j] = 0;
                     } else {
                         o.v[PS + j] = flip(negOut[PS + j], v[l][r][PS + j]);
                     }
                 }
                 for (int j = 0; j < NDEC; j++) {
-                    if (drop[j]) o.v[j] = 0.0f;
+                    if (drop[j]) o.v[j] = 0;
                 }
-                Y[(c0 + l) * SUBROWS + r] = o;
+                st(YL, YH, (c0 + l) * SUBROWS + r, o);
             }
         }
     }
@@ -591,7 +643,7 @@ tiles:
 // words -> transposed rotations; the estimator idles), as a dataflow. prm
 // and prm2 are two copies of the small parameters (the tasks cannot share
 // a memory)
-void stage(const blk_t Yin[NBLK], blk_t Yout[NBLK], const float prm[NPRM], const float prm2[NPRM],
+void stage(const half_t YinL[NBLK], const half_t YinH[NBLK], half_t YoutL[NBLK], half_t YoutH[NBLK], const float prm[NPRM], const float prm2[NPRM],
            const wraw_t *wmem, const braw_t *bmem, const float *lnmem,
            qword_t qmem[NQMEM], int s, bool synth, bool load)
 {
@@ -604,10 +656,10 @@ void stage(const blk_t Yin[NBLK], blk_t Yout[NBLK], const float prm[NPRM], const
     // the blocks of the groups that the estimator holds, of two columns,
     // and of those that arrive during the rotations of a tile
     hls::stream<blk_t, (2 * NG + 48) * NB> blocks;
-    gather(Yin, s, synth, features, blocks);
+    gather(YinL, YinH, s, synth, features, blocks);
     est_engine(features, angles, wmem, bmem, lnmem, s, synth ? 0 : NCOLS * NG, load);
     collectAngles(angles, prm2, s, synth, qmem, qwords);
-    rotate(qwords, blocks, prm, s, synth, Yout);
+    rotate(qwords, blocks, prm, s, synth, YoutL, YoutH);
 }
 
 } // namespace bdf
@@ -634,16 +686,22 @@ extern "C" void salsun2d_band_df(hls::burst_maxi<float> src, const float *prm, c
 #pragma HLS INTERFACE m_axi port = bmem offset = slave bundle = gmem3 depth = estdf::NBIAS
 #pragma HLS INTERFACE m_axi port = lnmem offset = slave bundle = gmem3 depth = 2 * estdf::NLN
     using namespace bdf;
-    // The coefficients of the band, one block (16 floats) per word, column
-    // by column, in two buffers of two ports (URAM). (Five banks by row with
-    // block-wide multiplexers on every access congested the routing.)
-    static blk_t A[NBLK], B[NBLK];
-#pragma HLS AGGREGATE variable = A
-#pragma HLS AGGREGATE variable = B
-#pragma HLS BIND_STORAGE variable = A type = ram_t2p impl = uram
-#pragma HLS BIND_STORAGE variable = B type = ram_t2p impl = uram
+    // The coefficients of the band, column by column, in two buffers of two
+    // ports (URAM), each in two banks of half a block (8 coefficients) per
+    // word. (Five banks by row with block-wide multiplexers on every access
+    // congested the routing, and so did one bank of 512 bits.)
+    static half_t AL[NBLK], AH[NBLK], BL[NBLK], BH[NBLK];
+#pragma HLS AGGREGATE variable = AL
+#pragma HLS AGGREGATE variable = AH
+#pragma HLS AGGREGATE variable = BL
+#pragma HLS AGGREGATE variable = BH
+#pragma HLS BIND_STORAGE variable = AL type = ram_t2p impl = uram
+#pragma HLS BIND_STORAGE variable = AH type = ram_t2p impl = uram
+#pragma HLS BIND_STORAGE variable = BL type = ram_t2p impl = uram
+#pragma HLS BIND_STORAGE variable = BH type = ram_t2p impl = uram
 #pragma HLS ALLOCATION function instances = stage limit = 1
 #pragma HLS ALLOCATION function instances = atomExtension limit = 1
+#pragma HLS ALLOCATION function instances = idctAndDct limit = 1
     // the angles of the band for the synthesis, written by the analysis: in
     // URAM, or in DDR (QMEM_DDR; the URAM of a unit then fits SLR1 too)
 #if QMEM_DDR
@@ -662,13 +720,19 @@ extern "C" void salsun2d_band_df(hls::burst_maxi<float> src, const float *prm, c
         prmL2[i] = p;
     }
     bool load = true;                          // the estimator parameters, once per call
+    // The bands of the call, and one step more: the DCT of a band (to A)
+    // runs with the inverse DCT of the previous one (from B)
+    const int kEnd = (first_band + num_bands < NBANDS) ? first_band + num_bands : NBANDS;
+    int rPrev = 0;
 bands:
-    for (int k = 0; k < NBANDS; k++) {
+    for (int k = first_band; k <= kEnd; k++) {
+#pragma HLS LOOP_TRIPCOUNT max = NBANDS + 1
         int r0 = k * BAND;
         if (r0 + BAND > NROWS) r0 = NROWS - BAND;          // move the last band up
-        if (k < first_band || k >= first_band + num_bands) continue;
-
-        blockDct(src, prmL, r0, A);
+        const bool last = (k == kEnd);
+        idctAndDct(src, dst, prmL, prmL2, BL, BH, AL, AH, rPrev, r0, k > first_band, !last);
+        rPrev = r0;
+        if (last) break;
         // The stages of the analysis (0 to NSTAGES), then of the synthesis
         // (NSTAGES to 0), all from A to B with the same rotation units,
         // after the atom extension from B to A (but before the first; a
@@ -683,11 +747,10 @@ bands:
             } else if (synth && s < NSTAGES) {
                 sv = SYNSHIFT[s][0]; sh = SYNSHIFT[s][1]; target = SYNTARGET[s];
             }
-            if (it > 0) atomExtension(B, A, sv, sh, target);
-            stage(A, B, prmL, prmL2, wmem, bmem, lnmem, qmem, s, synth, load);
+            if (it > 0) atomExtension(BL, BH, AL, AH, sv, sh, target);
+            stage(AL, AH, BL, BH, prmL, prmL2, wmem, bmem, lnmem, qmem, s, synth, load);
             load = false;
         }
-        blockIdct(B, prmL, r0, dst);
     }
     // the estimators take no statistics of the frame: stats_in is not read,
     // and stats_out is cleared (ports kept for the host programs)
