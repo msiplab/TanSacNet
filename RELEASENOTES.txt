@@ -1,6 +1,9 @@
 * Release notes on Tangent Space Adaptive Control Networks (TanSacNet) Package
 
 - Unreleased (after v0.3.0)
+-- (Minor) Reorganized README.md with badges, figures, a quick start for MATLAB and PyTorch and a table of the contents, and added the script that generates the figures
+--- README.md
+--- docs/images, docs/tansacnet_readme_figures.m
 -- (Minor) Let setpath work from any current folder by taking the folder of setpath.m as the root, so that the package also works when installed as an add-on with all its folders on the path
 --- code/setpath.m
 -- (Minor) Renamed the live script code/examples/lsun/burgerseq.m to lsunburgerseq.m, which differed from code/examples/tddmd/burgerseq.m of the same name
