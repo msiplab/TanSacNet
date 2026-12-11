@@ -78,12 +78,13 @@ See [code/python/README.md](code/python/README.md) for details, and
 `quickstart`.
 
 <p align="center">
-  <img src="docs/images/lsun_atoms.png" width="900" alt="A frame of a traffic video with two locations A and B, and the 16 atomic images of an LSUN trained on the video at each location">
+  <img src="docs/images/lsun_atoms.png" width="720" alt="Vorticity of a simulated flow past a cylinder with two locations A and B, and the 16 atomic images of an LSUN trained on the vorticity snapshots at each location">
   <br>
-  <em>Atomic images of an LSUN trained on the frames of a traffic video to
-  compact the energy into 4 of 16 coefficients, at the locations A and B. The
-  atoms differ from location to location, unlike those of a convolutional
-  dictionary.</em>
+  <em>Atomic images of an LSUN trained on the vorticity snapshots of a flow
+  past a cylinder (simulated by the lattice Boltzmann method) to compact the
+  energy into 4 of 16 coefficients, at the near wake A and the far wake B.
+  The atoms differ from location to location, unlike those of a
+  convolutional dictionary.</em>
 </p>
 
 ## What is in the package
