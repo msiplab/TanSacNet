@@ -57,7 +57,7 @@ def polygon(points, fill, opacity, extra=''):
 NAME = 'TanSacNet'
 ICON = (154, 170, 98)   # position and scale of the graphic in the icon
 LOGO = (106, 106, 66)   # position and scale of the graphic in the logo
-NTHETA, NPHI = 9, 16    # numbers of tiles in latitude and longitude
+NTHETA, NPHI = 12, 24   # numbers of tiles in latitude and longitude
 GAP = 0.84              # size of a tile relative to its cell
 # colatitude and longitude (deg) of the point of tangency, height and half size of the plane
 PLANES = [('x', (82, 0), 1.20, 0.30), ('z', (30, 20), 1.24, 0.33), ('y', (60, 74), 1.18, 0.28)]
