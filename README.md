@@ -1,4 +1,9 @@
-# TanSacNet
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/tansacnet_logo_dark.png">
+    <img src="docs/images/tansacnet_logo.png" alt="TanSacNet" width="480">
+  </picture>
+</h1>
 
 [![Open in MATLAB Online](https://www.mathworks.com/images/responsive/global/open-in-matlab-online.svg)](https://matlab.mathworks.com/open/github/v1?repo=msiplab/TanSacNet)
 [![Release](https://img.shields.io/github/v/release/msiplab/TanSacNet?include_prereleases)](https://github.com/msiplab/TanSacNet/releases)
