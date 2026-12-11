@@ -78,12 +78,11 @@ See [code/python/README.md](code/python/README.md) for details, and
 `quickstart`.
 
 <p align="center">
-  <img src="docs/images/lsun_atoms.png" width="900" alt="Atomic images of an LSUN with random angles, the atomic images of one channel at 3x3 blocks, and the maximum coefficients per block column for the boundary operations Circular and Termination">
+  <img src="docs/images/lsun_atoms.png" width="900" alt="An input image with two locations A and B, and the 16 atomic images of a trained LSUN at each location">
   <br>
-  <em>From <code>quickstart</code>: atomic images of an LSUN with random angles (left),
-  those of one channel at 3x3 blocks, which differ from block to block (center),
-  and an input on the left edge, which wraps around to the right edge only
-  with <code>'Circular'</code> (right).</em>
+  <em>Atomic images of an LSUN trained on the image to compact the energy into
+  4 of 16 coefficients, at the locations A and B. The atoms differ from
+  location to location, unlike those of a convolutional dictionary.</em>
 </p>
 
 ## What is in the package
