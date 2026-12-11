@@ -78,11 +78,12 @@ See [code/python/README.md](code/python/README.md) for details, and
 `quickstart`.
 
 <p align="center">
-  <img src="docs/images/lsun_atoms.png" width="900" alt="An input image with two locations A and B, and the 16 atomic images of a trained LSUN at each location">
+  <img src="docs/images/lsun_atoms.png" width="900" alt="A frame of a traffic video with two locations A and B, and the 16 atomic images of an LSUN trained on the video at each location">
   <br>
-  <em>Atomic images of an LSUN trained on the image to compact the energy into
-  4 of 16 coefficients, at the locations A and B. The atoms differ from
-  location to location, unlike those of a convolutional dictionary.</em>
+  <em>Atomic images of an LSUN trained on the frames of a traffic video to
+  compact the energy into 4 of 16 coefficients, at the locations A and B. The
+  atoms differ from location to location, unlike those of a convolutional
+  dictionary.</em>
 </p>
 
 ## What is in the package
@@ -170,15 +171,15 @@ More on LSUN and related transforms: [MSIP Lab, Image Transform](https://www.eng
 
 ## Acknowledgement
 
-This work was supported by JSPS KAKENHI Grant Number JP22H00512.
+This work was supported by JSPS KAKENHI Grant Numbers JP22H00512 and JP26H02490.
 
 ## Contributors
 
-**Developers**: Yasas GODAGE (2022-), Eisuke KOBAYASHI (2022-2023),
-Takuma KUWABARA (2024-), Motoyasu SUZUKI (2024-)
+**Developers**: Yasas GODAGE (2022-2023), Eisuke KOBAYASHI (2022-2023),
+Takuma KUWABARA (2024), Motoyasu SUZUKI (2024-)
 
-**Test contributors**: Seiyu HITOMI (2024-), Tatsuki INOUE (2024-),
-Mizuki TAKEFUJI (2024-)
+**Test contributors**: Seiyu HITOMI (2024-2026), Tatsuki INOUE (2024-2025),
+Mizuki TAKEFUJI (2024-2026)
 
 ## Contact
 

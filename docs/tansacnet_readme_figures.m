@@ -1,8 +1,8 @@
 %TANSACNET_README_FIGURES Generate the figures of README.md
 %
-% This script trains an LSUN on an image so that the energy is compacted
-% into a few coefficients, and saves the atomic images at two locations
-% to docs/images/lsun_atoms.png. Run it from any folder:
+% This script trains an LSUN on the frames of a video so that the energy
+% is compacted into a few coefficients, and saves the atomic images at
+% two locations to docs/images/lsun_atoms.png. Run it from any folder:
 %
 %    >> run('<path to TanSacNet>/docs/tansacnet_readme_figures.m')
 %
@@ -28,39 +28,52 @@ run(fullfile(rootdir_,'code','setpath.m'))
 import tansacnet.lsun.*
 
 %% Parameters
-img = im2single(imread('cameraman.tif'));
-[szy,szx] = size(img);
+% Frames of the video traffic.mj2 of Image Processing Toolbox
+reader = VideoReader('traffic.mj2');
+frames = [];
+while hasFrame(reader)
+    frames = cat(4,frames,im2single(rgb2gray(readFrame(reader))));
+end
+[szy,szx,~,nFrames] = size(frames);
 stride = [4 4];      % Stride
 ovlpFactor = [3 3];  % Overlapping factor
 nChs = prod(stride); % Number of channels
 nCoefs = 4;          % Number of coefficients kept (DC and nCoefs-1 AC)
-nIters = 300;        % Number of iterations
-learnRate = 1e-2;    % Learning rate of Adam
-blocks = [16 28; 30 22]; % Blocks to show [row col]
+nEpochs = 100;       % Number of epochs
+miniBatchSize = 16;  % Mini-batch size
+learnRate = 100;     % Learning rate of SGDM (the loss is small per pixel)
+momentum = 0.9;      % Momentum of SGDM
+blocks = [18 31; 9 30]; % Blocks to show [row col]
 args = {'InputSize',[szy szx],'Stride',stride,...
     'OverlappingFactor',ovlpFactor,'NumberOfLevels',1,...
     'NumberOfVanishingMoments',true,'BoundaryOperation','Termination'};
 
 %% Train the analysis LSUN to compact the energy into nCoefs coefficients
+% The angles start from zero. SGDM is used instead of Adam so that the
+% atoms stay smooth in the directions that the loss does not constrain.
+rng(0)
 analysisnet = dlnetwork(fcn_createlsunlgraph2d([],args{:},'Mode','Analyzer'));
-x = dlarray(img,'SSCB');
 if canUseGPU
-    x = gpuArray(x);
+    frames = gpuArray(frames);
 end
-avg = [];
-avgSq = [];
-for iIter = 1:nIters
-    [grad,loss] = dlfeval(@modelGradients_,analysisnet,x,nCoefs);
-    [analysisnet,avg,avgSq] = adamupdate(analysisnet,grad,avg,avgSq,iIter,learnRate);
+velocity = [];
+for iEpoch = 1:nEpochs
+    idx = randperm(nFrames);
+    for iBatch = 1:miniBatchSize:nFrames-miniBatchSize+1
+        x = dlarray(frames(:,:,:,idx(iBatch:iBatch+miniBatchSize-1)),'SSCB');
+        [grad,loss] = dlfeval(@modelGradients_,analysisnet,x,nCoefs);
+        [analysisnet,velocity] = sgdmupdate(analysisnet,grad,velocity,learnRate,momentum);
+    end
 end
 fprintf('Loss: %g\n',loss)
 synthesisnet = dlnetwork(fcn_cpparamsana2syn(...
     fcn_createlsunlgraph2d([],args{:},'Mode','Synthesizer'),...
     layerGraph(analysisnet)));
+img = gather(frames(:,:,:,nFrames/2)); % Frame to show
 
 %% Atomic images at the blocks
 s = cell(1,2);
-[s{:}] = analysisnet.predict(x); % {AC, DC} coefficients
+[s{:}] = analysisnet.predict(dlarray(img,'SSCB')); % {AC, DC} coefficients
 szAtom = stride.*ovlpFactor;
 labels = 'AB';
 hfig = figure('Color','w','Position',[100 100 1200 420]);
@@ -75,7 +88,7 @@ for iBlk = 1:size(blocks,1)
     text(ax,pos(2)+szAtom(2)+3,pos(1)+szAtom(1)/2,labels(iBlk),...
         'Color','r','FontWeight','bold','FontSize',14)
 end
-title(ax,'Input image','FontWeight','normal')
+title(ax,'A frame of the video','FontWeight','normal')
 for iBlk = 1:size(blocks,1)
     by = blocks(iBlk,1);
     bx = blocks(iBlk,2);
