@@ -147,7 +147,7 @@ extern "C" void salsun2d_band_df(hls::burst_maxi<float> src, const float *prm, c
                                  const estdf::braw_t *bmem, const float *lnmem,
                                  const float *stats_in, float *dst, float *stats_out,
 #if QMEM_DDR
-                                 bdf::qword_t *qmem,
+                                 hls::burst_maxi<bdf::qword_t> qmem,
 #endif
                                  int first_band, int num_bands);
 

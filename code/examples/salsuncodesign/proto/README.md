@@ -290,6 +290,20 @@ with a guard bit): for images of a larger range (the DC coefficient of a
 bright block of [0, 1] reaches 4), one more integer bit (`-DCOEF_I=4`) is
 needed.
 
+With the angle words in DDR written in one burst per stage and read in one
+burst per stage (`hls::burst_maxi`; before, `collectAngles` wrote one burst
+per group and waited for its write response), `build_fhd3_ca.sh` (three
+units) runs at 300 MHz. In the co-simulation (a frame of 80 x 200, bands
+of 6 block rows, `-m_axi_latency 200`) a frame takes 924 k cycles instead
+of 1432 k, but on the card a unit takes 131.7 ms per frame instead of
+137.2 ms (4 % less): the latency of 200 cycles overstated the wait for the
+write responses. The output is that of `build_fhd3_fx.sh` (MSE of the test
+frames 3.669e-6, 1.0008 times that of the fixed-point model), in 0.0460 s
+per frame including MATLAB, with 60.1 W of board power under load: 2.77 J
+per frame (2.89 J with `build_fhd3_fx.sh`). The co-simulation needs a
+frame of at least (BAND + 2 HALO) * 4 rows (80 with bands of 6), or the
+reads of a band pass the end of the frame.
+
 What did not route, or did not synthesize (Vitis 2024.1):
 
 - Four units. With the URAM of a unit below the 128 of SLR1, the block

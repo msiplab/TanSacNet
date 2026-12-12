@@ -65,7 +65,12 @@ int main()
     }
     for (int i = 0; i < 2 * NLN; i++) lnmem[i] = (float)l[i];
     for (int i = 0; i < 2 * NSTATS; i++) sin_[i] = (float)st[i];
+#if QMEM_DDR
+    static qword_t qmem[NQMEM];
+    salsun2d_band_df(src, fprm, wmem, bmem, lnmem, sin_, dst, sout, qmem, 0, NBANDS);
+#else
     salsun2d_band_df(src, fprm, wmem, bmem, lnmem, sin_, dst, sout, 0, NBANDS);
+#endif
     double ey = 0, ymax = 0;
     for (int i = 0; i < SZY * SZX; i++) {
         ey = std::fmax(ey, std::fabs(dst[i] - yref[i]));

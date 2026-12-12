@@ -492,16 +492,30 @@ rotations:
 // group per cycle, put together NQR rows to a word: the words of a group
 // (in the order of qmem) go to qmem for the synthesis and to the rotation.
 // In the synthesis the words of the stage are read from qmem
+#if QMEM_DDR
+// in DDR: one burst of the words of a stage, instead of a burst per group
+// that waited for its write response
+#define QMEM_PARAM hls::burst_maxi<qword_t> qmem
+#else
+#define QMEM_PARAM qword_t qmem[NQMEM]
+#endif
 void collectAngles(hls::stream<arow_t> &angles, const float prm[NPRM], int s, bool synth,
-                   qword_t qmem[NQMEM], hls::stream<qword_t> &qwords)
+                   QMEM_PARAM, hls::stream<qword_t> &qwords)
 {
     if (synth) {
         const int base = qgAddr(s, 0), n = NCOLS * NG * qgWords(s);
+#if QMEM_DDR
+        qmem.read_request(base, n);
+#endif
     stored_angles:
         for (int i = 0; i < n; i++) {
 #pragma HLS PIPELINE II = 1
 #pragma HLS LOOP_TRIPCOUNT max = NCOLS * NG * 2 * NQ5
+#if QMEM_DDR
+            qwords.write(qmem.read());
+#else
             qwords.write(qmem[base + i]);
+#endif
         }
         return;
     }
@@ -510,6 +524,9 @@ void collectAngles(hls::stream<arow_t> &angles, const float prm[NPRM], int s, bo
     loadCenters(prm, s, ctr[0], ctr[1]);
     const int nw = qgWords(s), w0 = (s == 0) ? 0 : NQ5;
     qword_t qg[2 * NQ5];                  // the words of a group (W, then U)
+#if QMEM_DDR
+    qmem.write_request(qgAddr(s, 0), NCOLS * NG * nw);
+#endif
 groups:
     for (int grp = 0; grp < NCOLS * NG; grp++) {
         // The rows go in at the top of a word and down one place per
@@ -551,10 +568,17 @@ groups:
 #pragma HLS PIPELINE II = 1
 #pragma HLS LOOP_TRIPCOUNT max = 2 * NQ5
             const qword_t q = qg[w0 + j];
+#if QMEM_DDR
+            qmem.write(q);
+#else
             qmem[qbase + j] = q;
+#endif
             qwords.write(q);
         }
     }
+#if QMEM_DDR
+    qmem.write_response();
+#endif
 }
 
 // Rotations of the blocks of the band by the angles of stage s (rotateTile,
@@ -645,7 +669,7 @@ tiles:
 // a memory)
 void stage(const half_t YinL[NBLK], const half_t YinH[NBLK], half_t YoutL[NBLK], half_t YoutH[NBLK], const float prm[NPRM], const float prm2[NPRM],
            const wraw_t *wmem, const braw_t *bmem, const float *lnmem,
-           qword_t qmem[NQMEM], int s, bool synth, bool load)
+           QMEM_PARAM, int s, bool synth, bool load)
 {
 #pragma HLS DATAFLOW
     hls::stream<row_t, FIFO> features;
@@ -669,7 +693,7 @@ extern "C" void salsun2d_band_df(hls::burst_maxi<float> src, const float *prm, c
                                  const estdf::braw_t *bmem, const float *lnmem,
                                  const float *stats_in, float *dst, float *stats_out,
 #if QMEM_DDR
-                                 bdf::qword_t *qmem,
+                                 hls::burst_maxi<bdf::qword_t> qmem,
 #endif
                                  int first_band, int num_bands)
 {
