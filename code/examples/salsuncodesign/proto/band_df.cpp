@@ -380,49 +380,63 @@ void gather(const half_t YL[NBLK], const half_t YH[NBLK], int s, bool synth, hls
     blk_t nb[NB], nx[NB];   // the blocks of a neighbor, and of the next
 #pragma HLS ARRAY_PARTITION variable = nb type = complete
 #pragma HLS ARRAY_PARTITION variable = nx type = complete
-columns:
-    for (int c = 0; c < NCOLS; c++) {
-    groups:
-        for (int g = 0; g < NG; g++) {
-            group_blk_t own;
-        own_blocks:
-            for (int b = 0; b < NB; b++) {
-                own.b[b] = ld(YL, YH, c * SUBROWS + g * NB + b);
-                blocks.write(own.b[b]);
-            }
-            // The neighbors (iv, ih) with ih fastest, one feature row per
-            // cycle over all of them: the blocks of the next neighbor are
-            // read one per cycle in the first NB cycles of a neighbor
-            for (int b = 0; b < NB; b++) {
-                nb[b] = ld(YL, YH, wrap(c - 1, NCOLS) * SUBROWS + wrap(g * NB + b - 1, SUBROWS));
-            }
-        neighbors:
-            // (iv, ih) of the next neighbor, from (0, 1)
-            for (int t = 0, n = 0, j = 0, iv = 0, ih = 1; t < 9 * nCh; t++) {
+    // the neighbor (0, 0) of the first group
+first_neighbor:
+    for (int b = 0; b < NB; b++) {
 #pragma HLS PIPELINE II = 1
-#pragma HLS LOOP_TRIPCOUNT max = 135
-                if (n < 8 && j < NB) {
-                    nx[j] = ld(YL, YH, wrap(c - 1 + ih, NCOLS) * SUBROWS + wrap(g * NB + j - 1 + iv, SUBROWS));
-                }
-                row_t f;
-                for (int b = 0; b < NB; b++) {
-                    f.v[b] = toState(nb[b].v[ch0 + j]);
-                }
-                features.write(f);
-                if (j == nCh - 1) {
-                    for (int b = 0; b < NB; b++) nb[b] = nx[b];
-                    j = 0;
-                    n++;
-                    if (ih == 2) {
-                        ih = 0;
-                        iv++;
-                    } else {
-                        ih++;
-                    }
+        nb[b] = ld(YL, YH, (NCOLS - 1) * SUBROWS + wrap(b - 1, SUBROWS));
+    }
+    // One loop over the groups and their neighbors (iv, ih), ih fastest, one
+    // feature row per cycle: the blocks of the next neighbor are read one
+    // per cycle in the first NB cycles of a neighbor, those of the neighbor
+    // (0, 0) of the next group during the last neighbor of a group, and the
+    // own blocks (the neighbor (1, 1)) go to the rotation as they are read
+    const int nRows = 9 * nCh;
+neighbors:
+    for (int t = 0, c = 0, g = 0, n = 0, j = 0, iv = 0, ih = 1; t < NCOLS * NG * nRows; t++) {
+#pragma HLS PIPELINE II = 1
+#pragma HLS LOOP_TRIPCOUNT max = NCOLS * NG * 135
+        if (j < NB) {
+            // the next neighbor (iv, ih) of this group, or (0, 0) of the next
+            const bool next = (n == 8);
+            const int cn = next ? ((g == NG - 1) ? c + 1 : c) : c;
+            const int gn = next ? ((g == NG - 1) ? 0 : g + 1) : g;
+            const int dv = next ? 0 : iv, dh = next ? 0 : ih;
+            if (cn < NCOLS) {
+                const blk_t y = ld(YL, YH, wrap(cn - 1 + dh, NCOLS) * SUBROWS + wrap(gn * NB + j - 1 + dv, SUBROWS));
+                nx[j] = y;
+                if (n == 3) blocks.write(y);   // the own block j
+            }
+        }
+        row_t f;
+        for (int b = 0; b < NB; b++) {
+            f.v[b] = toState(nb[b].v[ch0 + j]);
+        }
+        features.write(f);
+        if (j == nCh - 1) {
+            for (int b = 0; b < NB; b++) nb[b] = nx[b];
+            j = 0;
+            if (n == 8) {
+                n = 0;
+                iv = 0;
+                ih = 1;
+                if (g == NG - 1) {
+                    g = 0;
+                    c++;
                 } else {
-                    j++;
+                    g++;
+                }
+            } else {
+                n++;
+                if (ih == 2) {
+                    ih = 0;
+                    iv++;
+                } else {
+                    ih++;
                 }
             }
+        } else {
+            j++;
         }
     }
 }

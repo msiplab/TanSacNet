@@ -304,6 +304,21 @@ per frame (2.89 J with `build_fhd3_fx.sh`). The co-simulation needs a
 frame of at least (BAND + 2 HALO) * 4 rows (80 with bands of 6), or the
 reads of a band pass the end of the frame.
 
+With the default latency of the AXI ports in the co-simulation (64, that
+of the builds), `build_fhd3_fx.sh` takes 967 k cycles and
+`build_fhd3_ca.sh` 906 k (6.4 % less; 4.0 % on the card). By the dataflow
+profile of the co-simulation (`-enable_dataflow_profiling`), stage 0 waits
+for the FC of the estimator (26 % of a band), stages 1 to 4 for `gather`
+(41 %: 104 cycles per group in three loops, while the FC takes 72), and
+the synthesis stages for `rotate` (22 %). With the gather in one pipelined
+loop over the groups and their neighbors (the own blocks go to the
+rotation as the neighbor (1, 1) is read, and the neighbor (0, 0) of the
+next group is read during the last neighbor of a group),
+`build_fhd3_ga.sh` (three units) runs at 300 MHz: 844 k cycles in the
+co-simulation, 119.7 ms per frame and unit on the card instead of 131.7
+ms. The output is the same, in 0.0420 s per frame including MATLAB, with
+61.2 W of board power under load: 2.57 J per frame.
+
 What did not route, or did not synthesize (Vitis 2024.1):
 
 - Four units. With the URAM of a unit below the 128 of SLR1, the block
