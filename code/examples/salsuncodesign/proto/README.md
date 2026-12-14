@@ -319,6 +319,16 @@ co-simulation, 119.7 ms per frame and unit on the card instead of 131.7
 ms. The output is the same, in 0.0420 s per frame including MATLAB, with
 61.2 W of board power under load: 2.57 J per frame.
 
+With two Givens rotations per cycle (`SLOTA` and `SLOTB` of `band_df.cpp`:
+the 28 rotations of a half in 16 steps of rotations of disjoint pairs of
+channels, which commute bit by bit; in stage 0 the rotations of W and U at
+once), `rotate` takes 10.0 k cycles instead of 16.0 k at most (by the HLS,
+one unit: 49 DSP instead of 33, 40 BRAM instead of 20, 40 k LUT instead of
+32 k). `build_fhd3_gp.sh` (three units) runs at 300 MHz: 779 k cycles in
+the co-simulation, 111.4 ms per frame and unit on the card. The output is
+the same, in 0.0392 s per frame including MATLAB, with 62.2 W of board
+power under load: 2.44 J per frame.
+
 What did not route, or did not synthesize (Vitis 2024.1):
 
 - Four units. With the URAM of a unit below the 128 of SLR1, the block

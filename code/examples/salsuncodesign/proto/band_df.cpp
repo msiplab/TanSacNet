@@ -33,6 +33,31 @@ static_assert((NZ0 + NQPAD) / NQR == 1, "rotate zeros the first word of W and st
 const int GTOP[NROT] = {0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 5, 5, 6};
 const int GBTM[NROT] = {1, 2, 3, 4, 5, 6, 7, 2, 3, 4, 5, 6, 7, 3, 4, 5, 6, 7, 4, 5, 6, 7, 5, 6, 7, 6, 7, 7};
 
+// The 28 rotations of a half in NSLOT steps of two rotations of disjoint
+// pairs (SLOTB < 0: one), in an order of their dependencies (a rotation
+// after the earlier ones that share a channel with it): rotations of
+// disjoint pairs commute, also rounded, so that the result is that of the
+// 28 in turn bit by bit. The transpose takes the steps in reverse order.
+// (A list schedule by the longest path; 13 levels, 4 rotations at most.)
+// Stage 0 rotates W and U at once (rotation k of each), and the last stage
+// its PA-1 rotations (all of channel 0) one at a time
+constexpr int NSLOT = 16;
+const int SLOTA[NSLOT] = {0, 1, 2, 3, 4, 13, 10, 6, 15, 12, 19, 20, 21, 24, 26, 27};
+const int SLOTB[NSLOT] = {-1, -1, 7, 8, 9, 5, 14, 11, 18, 16, 17, 22, 23, 25, -1, -1};
+// The word (of the words of a half) and the place in it of angle k
+// (band_df.h), as tables: rotateTile looks up k, and a division by NQR of
+// a looked-up k took a divider of 36 cycles
+constexpr int kWord(int k) { return (k + NQPAD) / NQR; }
+constexpr int kPlace(int k) { return (k + NQPAD) % NQR; }
+const ap_uint<3> KWORD[NROT] = {kWord(0), kWord(1), kWord(2), kWord(3), kWord(4), kWord(5), kWord(6), kWord(7), kWord(8), kWord(9),
+                                kWord(10), kWord(11), kWord(12), kWord(13), kWord(14), kWord(15), kWord(16), kWord(17), kWord(18), kWord(19),
+                                kWord(20), kWord(21), kWord(22), kWord(23), kWord(24), kWord(25), kWord(26), kWord(27)};
+const ap_uint<3> KPLACE[NROT] = {kPlace(0), kPlace(1), kPlace(2), kPlace(3), kPlace(4), kPlace(5), kPlace(6), kPlace(7), kPlace(8), kPlace(9),
+                                 kPlace(10), kPlace(11), kPlace(12), kPlace(13), kPlace(14), kPlace(15), kPlace(16), kPlace(17), kPlace(18), kPlace(19),
+                                 kPlace(20), kPlace(21), kPlace(22), kPlace(23), kPlace(24), kPlace(25), kPlace(26), kPlace(27)};
+static_assert(NROT == 28 && NQ5 <= 7 && NQR <= 7, "the tables of the angle places");
+constexpr int nSlots(int s) { return s == 0 ? NROT : (s == NSTAGES ? NROT_LAST : NSLOT); }
+
 // The sign parameters (mus) are +-1 and the mask 0 or 1: they are applied
 // as sign flips and zeros, which equal the products
 coef_t flip(bool neg, coef_t v)
@@ -40,21 +65,25 @@ coef_t flip(bool neg, coef_t v)
     return neg ? coef_t(-v) : v;
 }
 
-// Givens rotation of channels t and bt of a half (h: the antisymmetric
-// one) of a block, [c -s; s c] or its transpose. Every channel is read
-// once, and written (if en) only where it changes, so that every channel
-// memory has one read and one write per cycle
-void givens(coef_t v[NDEC], bool h, int t, int bt, cs_t c, cs_t s, bool transposed, bool en)
+// Two Givens rotations of disjoint pairs of channels of a block at once
+// ([c -s; s c] or its transpose; every channel is read once, and written
+// (if en) only where it changes, so that every channel memory has one read
+// and one write per cycle)
+coef_t rot1(coef_t a, coef_t b, cs_t c, cs_t sn) { return coef_r_t(c * a - sn * b); }
+void givens2(coef_t v[NDEC], int ita, int iba, cs_t ca, cs_t sa, int itb, int ibb, cs_t cb, cs_t sb,
+             bool enb, bool transposed, bool en)
 {
-    const int it = (h ? PS : 0) + t, ib = (h ? PS : 0) + bt;
     coef_t x[NDEC];
     for (int j = 0; j < NDEC; j++) x[j] = v[j];
-    const coef_t vt = x[it], vb = x[ib];
-    const cs_t sn = transposed ? cs_t(-s) : s;      // the transpose: the angle negated
-    const coef_r_t nt = c * vt - sn * vb;
-    const coef_r_t nb = sn * vt + c * vb;
+    const cs_t na = transposed ? cs_t(-sa) : sa, nb = transposed ? cs_t(-sb) : sb;
+    const coef_t ta = x[ita], ba = x[iba], tb = x[itb], bb = x[ibb];
+    const coef_t ota = rot1(ta, ba, ca, na), oba = rot1(ba, ta, ca, cs_t(-na));
+    const coef_t otb = rot1(tb, bb, cb, nb), obb = rot1(bb, tb, cb, cs_t(-nb));
     for (int j = 0; j < NDEC; j++) {
-        if (en && (j == it || j == ib)) v[j] = (j == it) ? nt : nb;
+        if (en && j == ita) v[j] = ota;
+        else if (en && j == iba) v[j] = oba;
+        else if (en && enb && j == itb) v[j] = otb;
+        else if (en && enb && j == ibb) v[j] = obb;
     }
 }
 
@@ -443,9 +472,9 @@ neighbors:
 
 // Angle k of block b of a group in its word of qmem (band_df.h), with
 // its center c
-q_t angleOf(const qword_t &w, int k, int b, qctr_t c)
+q_t angleOf(const qword_t &w, int place, int b, qctr_t c)
 {
-    const int bit = NQB * (NB * ((k + NQPAD) % NQR) + b);
+    const int bit = NQB * (NB * place + b);
     ap_int<NQB> r;
     r.range(NQB - 1, 0) = w.range(bit + NQB - 1, bit);
     const ap_int<NQA> v = c + r;               // wrapped
@@ -455,9 +484,9 @@ q_t angleOf(const qword_t &w, int k, int b, qctr_t c)
 }
 
 // The rotations of the blocks of a tile, NLANE columns of the band at a
-// time, one block of every column per cycle: of the antisymmetric half
-// (U), after those of the symmetric half (W) in stage 0; in the last stage
-// only the first PA-1 rotations. The angles are those of the groups as in
+// time, two rotations of one block of every column per cycle (the steps of
+// SLOTA and SLOTB; in stage 0 rotation k of W and of U, in the last stage
+// one of its PA-1 rotations). The angles are those of the groups as in
 // qmem (per column the words of W, then of U), ctr their centers (W, U).
 // The same block comes again SUBROWS cycles later (the latency of a
 // rotation is below it for the bands of a frame)
@@ -465,34 +494,41 @@ void rotateTile(coef_t v[NLANE][SUBROWS][NDEC], const qword_t qa[NLANE][2 * NQ5 
                 const qctr_t ctr[2][NROT], int s, int nc, bool transposed)
 {
 #pragma HLS INLINE
-    const int nRot = (s == NSTAGES) ? NROT_LAST : NROT;
-    const int n = ((s == 0) ? 2 : 1) * nRot * SUBROWS;
-    int kk = 0, g = 0, b = 0;
-    bool h = (s != 0);
+    const int ns = nSlots(s);
+    const int n = ns * SUBROWS;
+    int st = 0, g = 0, b = 0;
 rotations:
     for (int i = 0; i < n; i++) {
 #pragma HLS PIPELINE II = 1
-#pragma HLS LOOP_TRIPCOUNT max = 2 * NROT * SUBROWS
+#pragma HLS LOOP_TRIPCOUNT max = NROT * SUBROWS
 #pragma HLS DEPENDENCE variable = v type = inter direction = RAW dependent = true distance = SUBROWS
-        const int k = transposed ? nRot - 1 - kk : kk;   // transposes in reverse order
-        const int t = GTOP[k], bt = GBTM[k];
-        const qctr_t ck = ctr[h][k];
-        const int wk = ((h ? NQ5 : 0) + (k + NQPAD) / NQR) * NG + g;
+        const int sl = transposed ? ns - 1 - st : st;    // transposes in reverse order
+        int ka, kb;
+        bool ha, hb, enb;
+        if (s == 0) {
+            ka = sl; kb = sl; ha = false; hb = true; enb = true;
+        } else if (s == NSTAGES) {
+            ka = sl; kb = sl; ha = true; hb = true; enb = false;
+        } else {
+            ka = SLOTA[sl]; kb = SLOTB[sl]; ha = true; hb = true; enb = kb >= 0;
+            if (!enb) kb = ka;
+        }
+        const int ita = (ha ? PS : 0) + GTOP[ka], iba = (ha ? PS : 0) + GBTM[ka];
+        const int itb = (hb ? PS : 0) + GTOP[kb], ibb = (hb ? PS : 0) + GBTM[kb];
+        const qctr_t cka = ctr[ha][ka], ckb = ctr[hb][kb];
+        const int wa = ((ha ? NQ5 : 0) + KWORD[ka]) * NG + g;
+        const int wb = ((hb ? NQ5 : 0) + KWORD[kb]) * NG + g;
         for (int l = 0; l < NLANE; l++) {
 #pragma HLS UNROLL
-            const q_t qk = angleOf(qa[l][wk], k, b, ck);
-            givens(v[l][g * NB + b], h, t, bt, cospi(qk), sinpi(qk), transposed, l < nc);
+            const q_t qka = angleOf(qa[l][wa], KPLACE[ka], b, cka), qkb = angleOf(qa[l][wb], KPLACE[kb], b, ckb);
+            givens2(v[l][g * NB + b], ita, iba, cospi(qka), sinpi(qka), itb, ibb, cospi(qkb), sinpi(qkb),
+                    enb, transposed, l < nc);
         }
         if (b == NB - 1) {
             b = 0;
             if (g == NG - 1) {
                 g = 0;
-                if (kk == nRot - 1) {
-                    kk = 0;
-                    h = true;
-                } else {
-                    kk++;
-                }
+                st++;
             } else {
                 g++;
             }
