@@ -140,12 +140,18 @@ typedef ap_fixed<20, 2> stab_t;   // sin(pi i/1024), i = 0..2048 (sin_table.h)
 constexpr int SIN_N = 2049;
 typedef ap_uint<NQB * NB * NQR> qword_t;   // NQR angles of the NB blocks of a group
 typedef ap_int<NQA> qctr_t;                 // the center of an angle
+// two pixels of the frame, one under the other (src and dst: the frame
+// as an array of these, the DCT and the inverse DCT take two per cycle)
+struct px2_t {
+    float v[2];
+};
+static_assert(SZY % 2 == 0 && MY % 2 == 0, "pairs of pixel rows");
 
 } // namespace bdf
 
-extern "C" void salsun2d_band_df(hls::burst_maxi<float> src, const float *prm, const estdf::wraw_t *wmem,
+extern "C" void salsun2d_band_df(hls::burst_maxi<bdf::px2_t> src, const float *prm, const estdf::wraw_t *wmem,
                                  const estdf::braw_t *bmem, const float *lnmem,
-                                 const float *stats_in, float *dst, float *stats_out,
+                                 const float *stats_in, bdf::px2_t *dst, float *stats_out,
 #if QMEM_DDR
                                  hls::burst_maxi<bdf::qword_t> qmem,
 #endif

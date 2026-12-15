@@ -67,9 +67,9 @@ int main()
     for (int i = 0; i < 2 * NSTATS; i++) sin_[i] = (float)st[i];
 #if QMEM_DDR
     static qword_t qmem[NQMEM];
-    salsun2d_band_df(src, fprm, wmem, bmem, lnmem, sin_, dst, sout, qmem, 0, NBANDS);
+    salsun2d_band_df(reinterpret_cast<px2_t *>(src), fprm, wmem, bmem, lnmem, sin_, reinterpret_cast<px2_t *>(dst), sout, qmem, 0, NBANDS);
 #else
-    salsun2d_band_df(src, fprm, wmem, bmem, lnmem, sin_, dst, sout, 0, NBANDS);
+    salsun2d_band_df(reinterpret_cast<px2_t *>(src), fprm, wmem, bmem, lnmem, sin_, reinterpret_cast<px2_t *>(dst), sout, 0, NBANDS);
 #endif
     double ey = 0, ymax = 0;
     for (int i = 0; i < SZY * SZX; i++) {

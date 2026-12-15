@@ -329,6 +329,17 @@ the co-simulation, 111.4 ms per frame and unit on the card. The output is
 the same, in 0.0392 s per frame including MATLAB, with 62.2 W of board
 power under load: 2.44 J per frame.
 
+By the profile of `build_fhd3_gp.sh`, stages 1 to 4 wait for the layer
+normalization (82 cycles per group in a loop per group, while the FC takes
+72) and the DCT/IDCT for its pixel per cycle (9 % of a band). With the
+sums and the normalization of a layer each in one pipelined loop over the
+groups, and the DCT/IDCT at two pixels per cycle (64-bit words of two
+rows of pixels for `src` and `dst`; the memory layout is the same),
+`build_fhd3_ab.sh` (three units) runs at 300 MHz: 712 k cycles in the
+co-simulation, 102.1 ms per frame and unit on the card. The output is the
+same, in 0.0361 s per frame including MATLAB, with 63.3 W of board power
+under load: 2.29 J per frame.
+
 What did not route, or did not synthesize (Vitis 2024.1):
 
 - Four units. With the URAM of a unit below the 128 of SLR1, the block

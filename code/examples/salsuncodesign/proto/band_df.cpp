@@ -177,7 +177,7 @@ void loadCenters(const float prm[NPRM], int s, qctr_t ctrW[NROT], qctr_t ctrU[NR
 //---------------------------------------------------------------------------
 // Requests the rows of the band with halo for the MX pixel columns of block
 // column c, in runs up to the bottom of the frame (then on from the top)
-void requestColumn(hls::burst_maxi<float> &src, int c, int row0)
+void requestColumn(hls::burst_maxi<px2_t> &src, int c, int row0)
 {
     for (int ih = 0; ih < MX; ih++) {
         const int base = (c * MX + ih) * SZY;
@@ -186,7 +186,7 @@ void requestColumn(hls::burst_maxi<float> &src, int c, int row0)
         for (int i0 = 0; i0 < SUBROWS * MY;) {
 #pragma HLS LOOP_TRIPCOUNT max = 2
             const int n = (SZY - row < SUBROWS * MY - i0) ? SZY - row : SUBROWS * MY - i0;
-            src.read_request(base + row, n);
+            src.read_request((base + row) / 2, n / 2);
             i0 += n;
             row = 0;
         }
@@ -200,7 +200,7 @@ void requestColumn(hls::burst_maxi<float> &src, int c, int row0)
 // 200 cycles each), and the pixels of a column are read while the blocks
 // of the previous one are transformed (two buffers)
 static_assert(MX * MY == NDEC, "a column of pixels takes as many cycles as its coefficients");
-void blockDct(hls::burst_maxi<float> src, const float prm[NPRM], int r0, half_t YL[NBLK], half_t YH[NBLK], bool en)
+void blockDct(hls::burst_maxi<px2_t> src, const float prm[NPRM], int r0, half_t YL[NBLK], half_t YH[NBLK], bool en)
 {
     if (!en) return;
     cvh_t cvh[NDEC][NDEC];
@@ -221,12 +221,13 @@ columns:
     for (int c = 0; c <= NCOLS; c++) {
         const int wb = c & 1;
         const int next0 = (c + 1) * MX * SZY;  // the first pixel column of the next block column
-        int ih = 0, i = 0;                     // the pixel read: column ih, row i of the band
-        int r = 0, k = 0;                      // the coefficient: k of block row r (column c - 1)
+        int ih = 0, i = 0;                     // the pixels read: column ih, rows i and i + 1 of the band
+        int r = 0, k = 0;                      // the coefficients: k and k + 1 of block row r (column c - 1)
         coef_t yv[NDEC];
 #pragma HLS ARRAY_PARTITION variable = yv type = complete
     step:
-        for (int t = 0; t < SUBROWS * NDEC; t++) {
+        // two pixels and two coefficients per cycle
+        for (int t = 0; t < SUBROWS * NDEC / 2; t++) {
 #pragma HLS PIPELINE II = 1
 #pragma HLS DEPENDENCE variable = px inter false
 #pragma HLS DEPENDENCE variable = px intra false
@@ -234,24 +235,30 @@ columns:
             if (c + 1 < NCOLS && t < 2 * MX) {
                 const int base = next0 + (t / 2) * SZY;
                 if (t % 2 == 0) {
-                    src.read_request(base + row0, n1);
+                    src.read_request((base + row0) / 2, n1 / 2);
                 } else if (n2 > 0) {
-                    src.read_request(base, n2);
+                    src.read_request(base / 2, n2 / 2);
                 }
             }
-            if (c < NCOLS) px[wb][i % MY + ih * MY][i / MY] = pix_t(src.read());
+            if (c < NCOLS) {
+                const px2_t p = src.read();
+                px[wb][i % MY + ih * MY][i / MY] = pix_t(p.v[0]);
+                px[wb][(i + 1) % MY + ih * MY][i / MY] = pix_t(p.v[1]);
+            }
             if (c > 0) {
-                ap_fixed<40, 6> acc = 0;
-                for (int j = 0; j < NDEC; j++) acc += cvh[k][j] * px[1 - wb][j][r];
-                yv[k] = coef_rs_t(acc);
-                if (k == NDEC - 1) {
+                for (int u = 0; u < 2; u++) {
+                    ap_fixed<40, 6> acc = 0;
+                    for (int j = 0; j < NDEC; j++) acc += cvh[k + u][j] * px[1 - wb][j][r];
+                    yv[k + u] = coef_rs_t(acc);
+                }
+                if (k == NDEC - 2) {
                     blk_t y;
                     for (int j = 0; j < NDEC; j++) y.v[j] = yv[j];
                     st(YL, YH, (c - 1) * SUBROWS + r, y);
                 }
             }
-            if (i == SUBROWS * MY - 1) { i = 0; ih++; } else { i++; }
-            if (k == NDEC - 1) { k = 0; r++; } else { k++; }
+            if (i == SUBROWS * MY - 2) { i = 0; ih++; } else { i += 2; }
+            if (k == NDEC - 2) { k = 0; r++; } else { k += 2; }
         }
     }
 }
@@ -260,7 +267,7 @@ columns:
 // the pixels of a column are transformed while those of the previous one
 // are stored. The transform sends the pixels in the order of the frame
 // (pixel column ih, then the rows), reading a block once per pixel column
-void idctTransform(const half_t YL[NBLK], const half_t YH[NBLK], const float prm[NPRM], hls::stream<float> &pixels)
+void idctTransform(const half_t YL[NBLK], const half_t YH[NBLK], const float prm[NPRM], hls::stream<px2_t> &pixels)
 {
     cvh_t cvh[NDEC][NDEC];
 #pragma HLS ARRAY_PARTITION variable = cvh type = complete dim = 1
@@ -270,16 +277,20 @@ void idctTransform(const half_t YL[NBLK], const half_t YH[NBLK], const float prm
     }
     int c = 0, ih = 0, rr = 0, iv = 0;
 pixels:
-    for (int i = 0; i < NCOLS * MX * BAND * MY; i++) {
+    for (int i = 0; i < NCOLS * MX * BAND * MY / 2; i++) {
 #pragma HLS PIPELINE II = 1
         const blk_t y = ld(YL, YH, c * SUBROWS + HALO + rr);
-        const int n = ih * MY + iv;
-        ap_fixed<40, 6> acc = 0;
-        for (int k = 0; k < NDEC; k++) {
-            acc += cvh[k][n] * y.v[k];
+        px2_t p;                       // pixels iv and iv + 1
+        for (int u = 0; u < 2; u++) {
+            const int n = ih * MY + iv + u;
+            ap_fixed<40, 6> acc = 0;
+            for (int k = 0; k < NDEC; k++) {
+                acc += cvh[k][n] * y.v[k];
+            }
+            p.v[u] = (float)pix_t(acc);
         }
-        pixels.write((float)pix_t(acc));
-        if (iv == MY - 1) {
+        pixels.write(p);
+        if (iv == MY - 2) {
             iv = 0;
             if (rr == BAND - 1) {
                 rr = 0;
@@ -293,31 +304,31 @@ pixels:
                 rr++;
             }
         } else {
-            iv++;
+            iv += 2;
         }
     }
 }
-void idctStore(hls::stream<float> &pixels, int r0, float *dst)
+void idctStore(hls::stream<px2_t> &pixels, int r0, px2_t *dst)
 {
 columns:
     for (int c = 0; c < NCOLS; c++) {
     store:
         for (int ih = 0; ih < MX; ih++) {
-            for (int i = 0; i < BAND * MY; i++) {
+            for (int i = 0; i < BAND * MY / 2; i++) {
 #pragma HLS PIPELINE II = 1
-                dst[(c * MX + ih) * SZY + r0 * MY + i] = pixels.read();
+                dst[((c * MX + ih) * SZY + r0 * MY) / 2 + i] = pixels.read();
             }
         }
     }
 }
-void blockIdctTasks(const half_t YL[NBLK], const half_t YH[NBLK], const float prm[NPRM], int r0, float *dst)
+void blockIdctTasks(const half_t YL[NBLK], const half_t YH[NBLK], const float prm[NPRM], int r0, px2_t *dst)
 {
 #pragma HLS DATAFLOW
-    hls::stream<float, 2 * MX * BAND * MY> pixels;     // two columns
+    hls::stream<px2_t, MX * BAND * MY> pixels;     // two columns
     idctTransform(YL, YH, prm, pixels);
     idctStore(pixels, r0, dst);
 }
-void blockIdct(const half_t YL[NBLK], const half_t YH[NBLK], const float prm[NPRM], int r0, float *dst, bool en)
+void blockIdct(const half_t YL[NBLK], const half_t YH[NBLK], const float prm[NPRM], int r0, px2_t *dst, bool en)
 {
     if (en) blockIdctTasks(YL, YH, prm, r0, dst);
 }
@@ -326,7 +337,7 @@ void blockIdct(const half_t YL[NBLK], const half_t YH[NBLK], const float prm[NPR
 // rows r0 (to A, if dct) at the same time: the two use different buffers
 // and ports (dst, src), so that the inverse DCT of a band overlaps the DCT
 // of the next. prm and prm2 are two copies of the small parameters
-void idctAndDct(hls::burst_maxi<float> src, float *dst, const float prm[NPRM], const float prm2[NPRM],
+void idctAndDct(hls::burst_maxi<px2_t> src, px2_t *dst, const float prm[NPRM], const float prm2[NPRM],
                 const half_t BL[NBLK], const half_t BH[NBLK], half_t AL[NBLK], half_t AH[NBLK], int rPrev, int r0, bool idct, bool dct)
 {
 #pragma HLS DATAFLOW
@@ -739,9 +750,9 @@ void stage(const half_t YinL[NBLK], const half_t YinH[NBLK], half_t YoutL[NBLK],
 } // namespace bdf
 
 //---------------------------------------------------------------------------
-extern "C" void salsun2d_band_df(hls::burst_maxi<float> src, const float *prm, const estdf::wraw_t *wmem,
+extern "C" void salsun2d_band_df(hls::burst_maxi<bdf::px2_t> src, const float *prm, const estdf::wraw_t *wmem,
                                  const estdf::braw_t *bmem, const float *lnmem,
-                                 const float *stats_in, float *dst, float *stats_out,
+                                 const float *stats_in, bdf::px2_t *dst, float *stats_out,
 #if QMEM_DDR
                                  hls::burst_maxi<bdf::qword_t> qmem,
 #endif
@@ -751,8 +762,8 @@ extern "C" void salsun2d_band_df(hls::burst_maxi<float> src, const float *prm, c
     // port was 128 bits wide, the float reads one per beat in bursts of 16
     // with one burst in flight (about 13 cycles per pixel). The buffer holds
     // the runs of two columns (requested ahead, blockDct)
-#pragma HLS INTERFACE m_axi port = src offset = slave bundle = gmem5 depth = SZY * SZX max_read_burst_length = 64 num_read_outstanding = 64
-#pragma HLS INTERFACE m_axi port = dst offset = slave bundle = gmem0 depth = SZY * SZX
+#pragma HLS INTERFACE m_axi port = src offset = slave bundle = gmem5 depth = SZY * SZX / 2 max_read_burst_length = 64 num_read_outstanding = 64
+#pragma HLS INTERFACE m_axi port = dst offset = slave bundle = gmem0 depth = SZY * SZX / 2
 #pragma HLS INTERFACE m_axi port = prm offset = slave bundle = gmem1 depth = bdf::NPRM
 #pragma HLS INTERFACE m_axi port = stats_in offset = slave bundle = gmem1 depth = 2 * bdf::NSTATS
 #pragma HLS INTERFACE m_axi port = stats_out offset = slave bundle = gmem1 depth = 2 * bdf::NSTATS
