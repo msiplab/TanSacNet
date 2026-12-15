@@ -673,38 +673,34 @@ void rotate(hls::stream<qword_t> &qwords, hls::stream<blk_t> &blocks, const floa
 #pragma HLS ARRAY_PARTITION variable = v type = complete dim = 1
 #pragma HLS ARRAY_PARTITION variable = v type = complete dim = 3
     const int nw = qgWords(s), w0 = (s == 0) ? 0 : NQ5;
+    // The writes of a tile go with the reads of the next one, block by block
+    // in place (a block is written out before the block of the next tile
+    // takes its place), and the words of the next tile come at the same
+    // time: a round of max(SUBROWS, NG nw) cycles per column, and one more
+    // round for the writes of the last tile
+    const int nstep = (NG * nw > SUBROWS) ? NG * nw : SUBROWS;
+    int ncPrev = 0;
 tiles:
-    for (int c0 = 0; c0 < NCOLS; c0 += NLANE) {
-        const int nc = (NCOLS - c0 < NLANE) ? NCOLS - c0 : NLANE;
-    read:
-        for (int l = 0; l < nc; l++) {
-#pragma HLS LOOP_TRIPCOUNT max = NLANE
-        read_blocks:
-            for (int r = 0; r < SUBROWS; r++) {
+    for (int c0 = 0; c0 < NCOLS + NLANE; c0 += NLANE) {
+        const int nc = (c0 >= NCOLS) ? 0 : ((NCOLS - c0 < NLANE) ? NCOLS - c0 : NLANE);
+        const int nl = (nc > ncPrev) ? nc : ncPrev;
+        // whether a cycle writes, reads a block or a word: flags of the
+        // previous cycle, so that the reads of the streams do not wait for
+        // the comparisons of the counters
+        int l = 0, r = 0, g = 0, w = 0;
+        bool wl = ncPrev > 0, rl = nc > 0, rb = true, rw = true;
+        // a word goes to qa one cycle after its read (the read does not
+        // wait for the store)
+        qword_t qp = 0;
+        int qpl = 0, qpa = 0;
+        bool qpv = false;
+    swap:
+        for (int i = 0; i < nl * nstep; i++) {
 #pragma HLS PIPELINE II = 1
-                const blk_t y = blocks.read();
-                for (int j = 0; j < NDEC; j++) v[l][r][j] = flip(negIn[j], y.v[j]);
-            }
-            int g = 0, w = 0;
-        read_words:
-            for (int i = 0; i < NG * nw; i++) {
-#pragma HLS PIPELINE II = 1
-#pragma HLS LOOP_TRIPCOUNT max = NG * 2 * NQ5
-                qa[l][(w0 + w) * NG + g] = qwords.read();
-                if (w == nw - 1) {
-                    w = 0;
-                    g++;
-                } else {
-                    w++;
-                }
-            }
-        }
-        rotateTile(v, qa, ctr, s, nc, synth);
-    write:
-        for (int l = 0; l < nc; l++) {
-#pragma HLS LOOP_TRIPCOUNT max = NLANE
-            for (int r = 0; r < SUBROWS; r++) {
-#pragma HLS PIPELINE II = 1
+#pragma HLS LOOP_TRIPCOUNT max = NLANE * NG * 2 * NQ5
+#pragma HLS DEPENDENCE variable = v type = inter false
+#pragma HLS DEPENDENCE variable = qa type = inter false
+            if (rb && wl) {
                 blk_t o;
                 for (int j = 0; j < PA; j++) {
                     o.v[j] = flip(negOut[j], v[l][r][j]);
@@ -717,9 +713,43 @@ tiles:
                 for (int j = 0; j < NDEC; j++) {
                     if (drop[j]) o.v[j] = 0;
                 }
-                st(YL, YH, (c0 + l) * SUBROWS + r, o);
+                st(YL, YH, (c0 - NLANE + l) * SUBROWS + r, o);
+            }
+            if (rb && rl) {
+                const blk_t y = blocks.read();
+                for (int j = 0; j < NDEC; j++) v[l][r][j] = flip(negIn[j], y.v[j]);
+            }
+            if (qpv) qa[qpl][qpa] = qp;
+            qpv = rw && rl;
+            if (qpv) {
+                qp = qwords.read();
+                qpl = l;
+                qpa = (w0 + w) * NG + g;
+                if (w == nw - 1) {
+                    w = 0;
+                    g++;
+                } else {
+                    w++;
+                }
+            }
+            if (r == nstep - 1) {
+                r = 0;
+                l++;
+                g = 0;
+                w = 0;
+                rb = true;
+                rw = true;
+                wl = l < ncPrev;
+                rl = l < nc;
+            } else {
+                r++;
+                if (r == SUBROWS) rb = false;
+                if (r == NG * nw) rw = false;
             }
         }
+        if (qpv) qa[qpl][qpa] = qp;
+        if (nc > 0) rotateTile(v, qa, ctr, s, nc, synth);
+        ncPrev = nc;
     }
 }
 

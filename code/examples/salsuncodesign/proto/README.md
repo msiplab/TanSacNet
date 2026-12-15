@@ -340,6 +340,17 @@ co-simulation, 102.1 ms per frame and unit on the card. The output is the
 same, in 0.0361 s per frame including MATLAB, with 63.3 W of board power
 under load: 2.29 J per frame.
 
+The synthesis stages wait for `rotate` (19 % of a band), which read a
+tile, rotated it and wrote it in turn. With the writes of a tile along
+with the reads of the next in one pipelined loop (a block in place of a
+block, written out before the block of the next tile takes its place; the
+words of the angles at the same time, a cycle later to `qa`), a tile of
+stages 1 to 3 takes 1155 cycles instead of 1650. `build_fhd3_c.sh`
+(three units) runs at 300 MHz: 673 k cycles in the co-simulation, 96.4 ms
+per frame and unit on the card. The output is the same, in 0.0343 s per
+frame including MATLAB, with 63.9 W of board power under load: 2.19 J per
+frame.
+
 What did not route, or did not synthesize (Vitis 2024.1):
 
 - Four units. With the URAM of a unit below the 128 of SLR1, the block
