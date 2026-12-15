@@ -232,26 +232,25 @@ struct lnms_t {
 void ln_sums(hls::stream<row_t> &in, hls::stream<row_t> &keep, hls::stream<lnsum_t> &sums, int nF,
              int ngroups)
 {
-group:
-    for (int g = 0; g < ngroups; g++) {
-        lnsum_t s;
-        for (int b = 0; b < NB; b++) {
-#pragma HLS UNROLL
-            s.s1[b] = 0;
-            s.s2[b] = 0;
-        }
-    sums:
-        for (int i = 0; i < nF; i++) {
+    // one loop over the rows of all groups (a loop per group filled its
+    // pipeline again for every group, about 10 cycles)
+    lnsum_t s;
+sums:
+    for (int n = 0, i = 0; n < ngroups * nF; n++) {
 #pragma HLS PIPELINE II = 1
-#pragma HLS LOOP_TRIPCOUNT max = 135
-            row_t r = in.read();
-            keep.write(r);
-            for (int b = 0; b < NB; b++) {
-                s.s1[b] += r.v[b];
-                s.s2[b] += r.v[b] * r.v[b];
-            }
+#pragma HLS LOOP_TRIPCOUNT max = 135 * 5280
+        row_t r = in.read();
+        keep.write(r);
+        for (int b = 0; b < NB; b++) {
+            s.s1[b] = ((i == 0) ? acc_t(0) : s.s1[b]) + r.v[b];
+            s.s2[b] = ((i == 0) ? sq_t(0) : s.s2[b]) + r.v[b] * r.v[b];
         }
-        sums.write(s);
+        if (i == nF - 1) {
+            sums.write(s);
+            i = 0;
+        } else {
+            i++;
+        }
     }
 }
 void ln_scale(hls::stream<lnsum_t> &sums, hls::stream<lnms_t> &ms, int nF, int ngroups)
@@ -285,13 +284,14 @@ void ln_norm(hls::stream<row_t> &keep, hls::stream<lnms_t> &ms, hls::stream<row_
             bet[i] = q.beta;
         }
     }
-group:
-    for (int g = 0; g < ngroups; g++) {
-        const lnms_t m = ms.read();
-    normalize:
-        for (int i = 0; i < nF; i++) {
+    // one loop over the rows of all groups (as ln_sums)
+    lnms_t m;
+normalize:
+    for (int n = 0, i = 0; n < ngroups * nF; n++) {
 #pragma HLS PIPELINE II = 1
-#pragma HLS LOOP_TRIPCOUNT max = 135
+#pragma HLS LOOP_TRIPCOUNT max = 135 * 5280
+        if (i == 0) m = ms.read();
+        {
             const lnp_t gg = gam[poff + i], be = bet[poff + i];
             const row_t x = keep.read();
             row_t r;
@@ -315,6 +315,7 @@ group:
             }
             out.write(r);
         }
+        i = (i == nF - 1) ? 0 : i + 1;
     }
 }
 
