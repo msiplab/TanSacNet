@@ -28,18 +28,19 @@ namespace estdf {
 // group of blocks during the last pass, so the groups of inputs and of
 // blocks are one pipeline. The rows of a group of blocks are kept and sent
 // one per cycle during the next group of blocks (and after the last). A
-// pass has ceil(nOut / OPAR) cycles: at least P, and ngi passes at least
-// nOut cycles. ID makes each call site its own function, with its own
+// pass has npass cycles: ceil(nOut / OPAR), or more to cover the reading
+// of P inputs and, over the ngi passes, the sending of nOut rows (passLen,
+// est_df.h). ID makes each call site its own function, with its own
 // static parameter memory (kept between calls); KIND: the layer (FC1, FC2
 // or FCO, which gives its sizes, est_df.h). woff and boff are the offsets
 // of estimator k in the banks of weights (words) and of biases (rows).
 template <int ID, int KIND, int OPAR>
 void fc(hls::stream<row_t> &in, hls::stream<arow_t> &out, hls::stream<wword_t> &wload,
-        hls::stream<acc_t> &bload, int nIn, int ngi, int nOut, int woff, int boff, int ngroups,
-        bool load)
+        hls::stream<acc_t> &bload, int nIn, int ngi, int nOut, int npass, int woff, int boff,
+        int ngroups, bool load)
 {
     constexpr int NOUTMAX = nOutK(KIND, 0);
-    constexpr int NJ = passLen(NOUTMAX, OPAR);
+    constexpr int NJ = passLenMax(KIND, OPAR);
     constexpr int NWQ = bankWordOffset(KIND, OPAR, NEST);
     constexpr int NBQ = bankRowOffset(KIND, OPAR, NEST);
     static wword_t W[OPAR][NWQ];        // weights of this layer, on chip (kept between calls)
@@ -107,7 +108,6 @@ void fc(hls::stream<row_t> &in, hls::stream<arow_t> &out, hls::stream<wword_t> &
     sig_t xr[P][NB], xn[P][NB];
 #pragma HLS ARRAY_PARTITION variable = xr type = complete dim = 0
 #pragma HLS ARRAY_PARTITION variable = xn type = complete dim = 0
-    const int npass = passLen(nOut, OPAR);  // cycles of a pass (idle beyond the outputs)
 first:
     for (int p = 0; p < P; p++) {       // the first inputs of the first group of blocks
 #pragma HLS PIPELINE II = 1
@@ -469,9 +469,10 @@ void loader(const wraw_t *wmem, const braw_t *bmem, const float *lnmem,
 // Sizes and parameter offsets of estimator k (a small table, no division):
 // vec is the offset of the LayerNorm parameters (features in order), w1,
 // w2, wo and b1, b2, bo those of the layers FC1, FC2 and FCO in their banks; ngf and ngh are
-// the groups of P inputs of the features and of the hidden units
+// the groups of P inputs of the features and of the hidden units, np1,
+// np2 and npo the cycles of a pass of the layers
 struct est_dims_t {
-    int nF, nH, nA, ngf, ngh, vec, w1, w2, wo, b1, b2, bo;
+    int nF, nH, nA, ngf, ngh, np1, np2, npo, vec, w1, w2, wo, b1, b2, bo;
 };
 est_dims_t dims(int k)
 {
@@ -487,11 +488,13 @@ est_dims_t dims(int k)
     if (k == 0) {
         d.nF = NFK[0]; d.nH = NHK[0]; d.nA = NAK[0];
         d.ngf = words(NFK[0]); d.ngh = words(NHK[0]);
+        d.np1 = passLenK(FC1, OPAR_R, 0); d.np2 = passLenK(FC2, OPAR_R, 0); d.npo = passLenK(FCO, OPAR_O, 0);
         d.vec = 0;
         d.w1 = 0; d.w2 = 0; d.wo = 0; d.b1 = 0; d.b2 = 0; d.bo = 0;
     } else {
         d.nF = NF1; d.nH = NH1; d.nA = NA1;
         d.ngf = words(NF1); d.ngh = words(NH1);
+        d.np1 = passLenK(FC1, OPAR_R, 1); d.np2 = passLenK(FC2, OPAR_R, 1); d.npo = passLenK(FCO, OPAR_O, 1);
         d.vec = VEC1 + (k - 1) * NF1;
         d.w1 = W1[FC1] + (k - 1) * WK[FC1]; d.b1 = B1[FC1] + (k - 1) * BK[FC1];
         d.w2 = W1[FC2] + (k - 1) * WK[FC2]; d.b2 = B1[FC2] + (k - 1) * BK[FC2];
@@ -503,9 +506,9 @@ est_dims_t dims(int k)
 // One residual block: FC, tanh, FC, skip
 #define RESBLOCK(R, FIN, FOUT)                                                                  \
     fork_rows(FIN, x##R, skip##R, d.nF, ngroups);                                             \
-    fc<2 * R, FC1, OPAR_R>(x##R, z1##R, w1s[R], b1s[R], d.nF, d.ngf, d.nH, d.w1, d.b1, ngroups, load); \
+    fc<2 * R, FC1, OPAR_R>(x##R, z1##R, w1s[R], b1s[R], d.nF, d.ngf, d.nH, d.np1, d.w1, d.b1, ngroups, load); \
     tanh_rows(z1##R, a##R, d.nH, ngroups);                                                    \
-    fc<2 * R + 1, FC2, OPAR_R>(a##R, z2##R, w2s[R], b2s[R], d.nH, d.ngh, d.nF, d.w2, d.b2, ngroups, load); \
+    fc<2 * R + 1, FC2, OPAR_R>(a##R, z2##R, w2s[R], b2s[R], d.nH, d.ngh, d.nF, d.np2, d.w2, d.b2, ngroups, load); \
     residual_add(z2##R, skip##R, FOUT, d.nF, ngroups);
 
 // Estimator k on ngroups groups of NB blocks: rows of the state (times
@@ -598,7 +601,7 @@ void est_engine(hls::stream<row_t> &features, hls::stream<arow_t> &angles, const
 #undef EST_LAST
 #define EST_LAST f5
 #endif
-    fc<2 * NRES, FCO, OPAR_O>(EST_LAST, zo, wos, bos, d.nF, d.ngf, d.nA, d.wo, d.bo, ngroups, load);
+    fc<2 * NRES, FCO, OPAR_O>(EST_LAST, zo, wos, bos, d.nF, d.ngf, d.nA, d.npo, d.wo, d.bo, ngroups, load);
     angle_rows(zo, angles, d.nA, ngroups);
 }
 

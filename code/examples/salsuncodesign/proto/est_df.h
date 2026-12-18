@@ -78,19 +78,29 @@ constexpr int hwords(int n) { return (n + PH - 1) / PH; }  // host words of a ro
 constexpr int words(int n) { return SPLIT * hwords(n); }   // on-chip words of a row
 static_assert(SPLIT * P == PH, "an on-chip word is a whole part of a host word");
 static_assert(NRES >= 1 && NRES <= 5, "1 to 5 residual blocks");
-// a pass of an FC layer over its outputs covers the reading of P inputs
-// (it idles after the outputs, if they take less than P cycles), and its
-// passes must cover the sending of the outputs (one per cycle)
-constexpr int passLen(int nOut, int opar) { return (nOut + opar - 1) / opar >= P ? (nOut + opar - 1) / opar : P; }
-constexpr bool fcFits(int kind, int k)
+// a pass of an FC layer over its outputs covers the reading of P inputs,
+// and its passes cover the sending of the outputs (one per cycle): it
+// idles after the outputs, if they take fewer cycles than that. So a layer
+// with more outputs per cycle than an estimator can use (few inputs, many
+// outputs) still serves it, at the pace of its sending.
+constexpr int imax(int a, int b) { return a > b ? a : b; }
+constexpr int passLen(int nOut, int opar, int ngi)
 {
-    return nInK(kind, k) >= P && words(nInK(kind, k)) * passLen(nOutK(kind, k), OPARK[kind]) >= nOutK(kind, k);
+    return imax(imax((nOut + opar - 1) / opar, P), (nOut + ngi - 1) / ngi);
+}
+constexpr int passLenK(int kind, int opar, int k)
+{
+    return passLen(nOutK(kind, k), opar, words(nInK(kind, k)));
+}
+constexpr int passLenMax(int kind, int opar, int k = 0)
+{
+    return k == NEST ? 0 : imax(passLenK(kind, opar, k), passLenMax(kind, opar, k + 1));
 }
 constexpr bool fcFitAll(int kind = 0, int k = 0)
 {
-    return kind == 3 ? true : k == NEST ? fcFitAll(kind + 1, 0) : fcFits(kind, k) && fcFitAll(kind, k + 1);
+    return kind == 3 ? true : k == NEST ? fcFitAll(kind + 1, 0) : nInK(kind, k) >= P && fcFitAll(kind, k + 1);
 }
-static_assert(fcFitAll(), "too many FC outputs per cycle, or too few inputs, for an estimator");
+static_assert(fcFitAll(), "too few inputs of an FC layer for an estimator");
 constexpr int FIFO = 136;       // rows between tasks (the rows of a group)
 
 // FC inputs [18 11]: values are rounded to nearest and saturated on

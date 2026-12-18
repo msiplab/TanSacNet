@@ -351,6 +351,19 @@ per frame and unit on the card. The output is the same, in 0.0343 s per
 frame including MATLAB, with 63.9 W of board power under load: 2.19 J per
 frame.
 
+Stage 0 waits for the FC layers of its residual blocks (270 cycles per
+group of blocks, 35 % of a band). With two outputs per cycle in these
+layers (`-DEST_OPAR_R=2`; a pass of a layer now also covers the sending of
+its outputs, one per cycle, so that the layers with few inputs and many
+outputs of stages 1 to 4 idle instead of not fitting), a group of stage 0
+takes 150 cycles, those of the output layer, and stages 1 to 4 their 72 as
+before (they wait for the reading of their inputs). `build_fhd3_d.sh`
+(three units, 1883 DSP per unit instead of 1163) does not meet the timing
+at 300 MHz and runs at 288 MHz: 573 k cycles in the co-simulation, 85.5 ms
+per frame and unit on the card. The output is the same, in 0.0307 s per
+frame including MATLAB (more than 30 frames per second), with 69.3 W of
+board power under load: 2.13 J per frame.
+
 What did not route, or did not synthesize (Vitis 2024.1):
 
 - Four units. With the URAM of a unit below the 128 of SLR1, the block
