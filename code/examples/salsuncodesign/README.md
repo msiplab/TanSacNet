@@ -43,6 +43,8 @@ train on GPU ──> params (.mat) ───────────────
 | `salsun2d_calibrate_formats.m`, `salsun2d_static_quantizer.m`, `evaluate_salsun2d_fixed_estimator.m` | Fixed-point formats from calibration frames, quantizer with fixed formats, and the evaluation of the estimators with fixed formats |
 | `salsun2d_check_band_mask.m` | Checks that the coefficient mask suits the band design (last stage reduced to 7 angles) |
 | `salsun2d_infer_klt.m` | SA-LSUN with local KLT rotations instead of the estimators, a naive training-free baseline for the study below (not a local block PCA; see there) |
+| `evaluate_salsun2d_baselines.m` | Image quality of SA-LSUN against block DCT and fixed-angle LSUN with 2 of 16 coefficients kept (see "Comparison with block DCT and fixed-angle LSUN") |
+| `train_salsun2d_lsun.m`, `salsun2d_invariant_estimator.m`, `salsunInvariantAngleLayer.m`, `salsun2d_extract_invariant.m` | Training of the fixed-angle LSUN baseline: SA-LSUN with one set of learned angles shared by every block |
 | `salsun2d_hls_layout.m` | Fixed configuration of the HLS version and offsets of each parameter in the packed vector |
 | `salsun2d_pack_params.m` | Packs the parameters into one single vector (489,085 values) and checks the configuration |
 | `salsun2d_hls.m` | HLS version: `y = salsun2d_hls(x,w)`, explicit loops only |
@@ -591,6 +593,34 @@ and the criterion ignores the mask. Within these implementations, a
 training-free parametric estimator is not viable, and the estimators
 were made cheaper by training smaller ones end to end. Whether refined
 training-free estimators could do better was not studied.
+
+## Comparison with block DCT and fixed-angle LSUN
+
+`evaluate_salsun2d_baselines` compares the estimators of the U250 kernel
+(`results/c_tanh_asin_r3w033_tR4_1600ep_seed0.mat`) with conventional
+transforms that keep the same 2 of the 16 coefficients of each block, on
+held-out data (15 frames each of frames 551-700 and of the independent
+simulations A and B of `evaluate_heldout_sweep`). The fixed-angle LSUN with
+learned angles is SA-LSUN with one set of angles shared by every block,
+trained by `train_salsun2d_lsun` on the same frames, loss and optimizer as
+the estimators (400 epochs; 200 epochs give the same MSE within 0.1%). MSE
+x 1e-6 (frames 551-700 / A / B):
+
+| method | MSE | vs. fixed-point SA-LSUN |
+|---|---|---|
+| block DCT, 2 fixed coefficients (= LSUN with zero angles) | 417 / 748 / 472 | +20.0 / +18.6 / +19.6 dB |
+| block DCT, 2 largest per block (positions as side information) | 219 / 458 / 245 | +17.2 / +16.5 / +16.7 dB |
+| LSUN, circular mean of the learned angles | 565 / 979 / 628 | +21.3 / +19.8 / +20.8 dB |
+| LSUN, learned shared angles | 270 / 523 / 317 | +18.1 / +17.0 / +17.8 dB |
+| SA-LSUN, floating point | 4.16 / 10.3 / 5.18 | -0.03 / -0.02 / -0.03 dB |
+| SA-LSUN, fixed-point model of the FPGA kernel | 4.19 / 10.3 / 5.21 | 0 |
+
+The mask keeps the DC and channel 9, which are the two DCT coefficients
+with the largest mean energy, so LSUN with zero angles is the block DCT.
+Learning shared angles gains 1.6-1.9 dB over the DCT; the adaptive angles
+of SA-LSUN gain another 17-18 dB. Averaging the adaptive angles does not
+give useful fixed angles (worse than zero angles). All data are wave
+simulations; natural images were not evaluated.
 
 ## Fixed-point word lengths (simulated)
 
