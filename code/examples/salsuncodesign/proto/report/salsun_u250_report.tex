@@ -42,7 +42,7 @@
 
 \title{\sffamily SA-LSUN 2-D 推定器の Alveo U250 実装\\[2pt]
 \large Full HD で 30 fps を達成（最終版 hw\_d3）}
-\author{\sffamily 2026 年 12 月 21 日}
+\author{\sffamily 2026 年 12 月 22 日}
 \date{}
 
 \begin{document}
@@ -66,6 +66,7 @@
 \item 最終版 hw\_d3（commit \texttt{e111f07}）は、Full HD の 1 フレームを 0.0307 s（32.6 fps）で処理し、目標の 30 fps（0.033 s）に届いた。
 \item hw\_fx3 からの改良で、1 フレームの時間は 36\%、エネルギーは 26\% 減った。出力はどの版も同じ（MSE 3.669e-6）。
 \item 300 MHz を狙った hw\_e3・hw\_f3 は、配線の混雑で周波数がかえって下がり、不採用とした。
+\item 画質（16 係数のうち 2 係数を残す近似）では、FPGA の出力の誤差は DCT のみの約 1/70〜1/100、全ブロック共通の角度を最適化した固定角度 LSUN の約 1/50〜1/64（17〜20 dB 良い）だった。
 \item 角度の圧縮（中心化と予測符号化）、arctan／arcsin による出力の対応付け、推定器の構成「LN・CONV・SKIP・TANH・SIN」は、村松先生のアイディアである。
 \end{itemize}
 
@@ -336,7 +337,69 @@ hw\_e3 の電力が低く出たので、12 月 21 日に d3 → e3 → d3 → e3
 止まらないパイプラインにして、止める信号を配る回路が減ったためと考えている。速度を優先して、最終版は hw\_d3 とする。
 
 %-------------------------------------------------------------------------
-\section*{\sffamily 4\quad 最終版 hw\_d3 の諸元}
+\section*{\sffamily 4\quad 従来法との画質の比較}
+
+4×4 ブロックの 16 係数のうち 2 係数だけを残して画像を作り直し、元の画像との MSE を比べた。
+SA-LSUN のマスクは DC とチャネル 9 を残す。DCT のみの方法では、学習データで平均エネルギーが大きい 2 係数を固定して残す（これも DC とチャネル 9 にあたる係数になった）。
+固定角度の LSUN は、SA-LSUN と同じ構造で、角度をどのブロックにも同じ値にしたもの。最適化した版は、SA-LSUN と同じ学習データ（フレーム 2〜150）、同じ損失、同じ最適化の方法で角度を学習した（200 エポックと 400 エポックでほぼ同じ値に収束）。
+評価には学習に使っていない波のシミュレーション 3 組（各 15 フレーム、$300\times300$）を使った。同じシミュレーションの後半（フレーム 551〜700）と、波源を変えた別のシミュレーション A・B である。
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  width=0.72\linewidth,height=74mm,
+  xbar,bar width=5pt,
+  xmode=log,log origin=infty,xmin=1,xmax=2000,
+  xlabel={MSE [$\times10^{-6}$]（対数目盛）},
+  symbolic y coords={DCT のみ（固定 2 係数）,固定角度 LSUN（平均角度）,固定角度 LSUN（最適化）,SA-LSUN（FPGA）},
+  ytick=data,
+  y dir=reverse,
+  yticklabel style={font=\sffamily\small},
+  xticklabel style={font=\sffamily\scriptsize},
+  xlabel style={font=\sffamily\small},
+  axis line style={draw=grid},major tick style={draw=grid},
+  xmajorgrids,grid style={draw=grid!60},
+  axis x line*=bottom,axis y line*=left,
+  nodes near coords,nodes near coords align={horizontal},nodes near coords style={font=\sffamily\tiny,text=ink,inner sep=1.5pt,/pgf/number format/fixed,/pgf/number format/precision=2},
+  point meta=rawx,
+  legend style={font=\sffamily\small,draw=none,at={(0.5,-0.22)},anchor=north,legend columns=3,/tikz/every even column/.append style={column sep=8pt}},reverse legend,
+  legend cell align=left,
+  enlarge y limits=0.18,
+]
+\addplot[fill=mem,draw=none] coordinates {(472,DCT のみ（固定 2 係数）) (628,固定角度 LSUN（平均角度）) (317,固定角度 LSUN（最適化）) (5.21,SA-LSUN（FPGA）)};
+\addplot[fill=est,draw=none] coordinates {(748,DCT のみ（固定 2 係数）) (979,固定角度 LSUN（平均角度）) (523,固定角度 LSUN（最適化）) (10.3,SA-LSUN（FPGA）)};
+\addplot[fill=hw,draw=none] coordinates {(417,DCT のみ（固定 2 係数）) (565,固定角度 LSUN（平均角度）) (270,固定角度 LSUN（最適化）) (4.19,SA-LSUN（FPGA）)};
+\legend{別シミュレーション B,別シミュレーション A,後半フレーム}
+\end{axis}
+\end{tikzpicture}
+\caption{16 係数のうち 2 係数を残したときの誤差。SA-LSUN（FPGA の固定小数点モデル）は、ほかの方法より 2 桁近く小さい。}
+\end{figure}
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{lrrr}
+\toprule
+方法 & 後半フレーム & 別シミュレーション A & 別シミュレーション B \\
+\midrule
+DCT のみ、固定 2 係数（＝角度 0 の LSUN） & 417 \,(+20.0 dB) & 748 \,(+18.6 dB) & 472 \,(+19.6 dB) \\
+\color{muted}DCT のみ、ブロックごとに大きい 2 係数$^{*}$ & \color{muted}219 \,(+17.2 dB) & \color{muted}458 \,(+16.5 dB) & \color{muted}245 \,(+16.7 dB) \\
+固定角度 LSUN、学習した角度の平均 & 565 \,(+21.3 dB) & 979 \,(+19.8 dB) & 628 \,(+20.8 dB) \\
+固定角度 LSUN、角度を最適化 & 270 \,(+18.1 dB) & 523 \,(+17.0 dB) & 317 \,(+17.8 dB) \\
+SA-LSUN、学習した推定器（浮動小数点） & 4.16 & 10.3 & 5.18 \\
+\textbf{SA-LSUN、FPGA の固定小数点モデル} & \textbf{4.19} & \textbf{10.3} & \textbf{5.21} \\
+\bottomrule
+\end{tabular}
+\caption{MSE [$\times10^{-6}$]。カッコ内は FPGA の固定小数点モデルとの差。$^{*}$ 残した係数の位置を別に送る必要があり、同じ条件ではない（参考）。}
+\end{table}
+
+\paragraph{\sffamily わかったこと}
+角度 0 の LSUN は、このマスクでは DCT のみと同じ結果になる。固定角度を最適化すると DCT より 1.6〜1.9 dB 良くなるが、SA-LSUN はさらに 17〜18 dB 良い。
+学習した推定器の角度を平均して固定すると、角度 0 より悪くなる。改善の大部分は、ブロックごとに角度を変えることから来ており、推定器の構成「LN・CONV・SKIP・TANH・SIN」と arcsin（tanh）による出力の対応付け（村松先生のアイディア）がこれを支えている。
+固定小数点にしたことによる劣化は 1.006 倍以下である。評価は波のシミュレーションのデータだけで、自然画像では測っていない。
+
+%-------------------------------------------------------------------------
+\section*{\sffamily 5\quad 最終版 hw\_d3 の諸元}
 
 \begin{table}[H]
 \centering\small
