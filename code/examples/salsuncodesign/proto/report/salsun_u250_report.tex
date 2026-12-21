@@ -1,0 +1,361 @@
+% SA-LSUN 2-D estimator on Alveo U250: a visual report (lualatex)
+\documentclass[a4paper,10pt]{ltjsarticle}
+\usepackage{luatexja-fontspec}
+\setmainjfont{Noto Serif CJK JP}
+\setsansjfont{Noto Sans CJK JP}
+\usepackage[margin=18mm]{geometry}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{positioning,fit,arrows.meta,calc,backgrounds,patterns}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.17}
+
+\usepackage{caption}
+\usepackage{float}
+\captionsetup{font=small,labelfont=bf}
+\usepackage[hidelinks]{hyperref}
+
+% colors: one hue for the hardware path, one accent for the adopted version
+\definecolor{ink}{HTML}{1F2933}
+\definecolor{muted}{HTML}{6B7785}
+\definecolor{grid}{HTML}{D5DAE0}
+\definecolor{hw}{HTML}{2E6FAD}      % blocks of the kernel
+\definecolor{hwlite}{HTML}{DCE8F4}
+\definecolor{mem}{HTML}{7A5AA6}     % memories
+\definecolor{memlite}{HTML}{ECE5F5}
+\definecolor{est}{HTML}{2E8B6F}     % estimator
+\definecolor{estlite}{HTML}{DDF0E9}
+\definecolor{host}{HTML}{8A6D3B}
+\definecolor{hostlite}{HTML}{F3ECDF}
+\definecolor{reject}{HTML}{B8C0C8}
+
+\tikzset{
+  >={Stealth[length=2.2mm]},
+  box/.style={draw=#1,fill=#1lite,rounded corners=2pt,line width=0.6pt,align=center,
+              font=\sffamily\small,minimum height=8mm,inner sep=3pt},
+  box/.default=hw,
+  lbl/.style={font=\sffamily\scriptsize,text=muted,align=center},
+  flow/.style={->,line width=0.7pt,draw=ink},
+  group/.style={draw=muted,dashed,rounded corners=4pt,inner sep=6pt},
+}
+
+\title{\sffamily SA-LSUN 2-D 推定器の Alveo U250 実装\\[2pt]
+\large Full HD で 30 fps を達成（最終版 hw\_d3）}
+\author{\sffamily 2026 年 12 月 21 日}
+\date{}
+
+\begin{document}
+\maketitle
+\vspace{-8mm}
+
+\begin{center}
+\begin{tikzpicture}
+  \foreach \x/\v/\u/\t in {0/0.0307 s/frame/1 フレームの時間（32.6 fps）,
+                          4.4/2.13 J/1 フレームのエネルギー,
+                          8.8/288 MHz/クロック（3 CU）,
+                          13.2/3.669e-6/MSE（固定小数点モデルの 1.0008 倍）} {
+    \node[draw=grid,rounded corners=3pt,minimum width=4.1cm,minimum height=15mm,align=center] at (\x,0)
+      {{\sffamily\Large\bfseries\color{hw}\v}\\[1pt]{\sffamily\scriptsize\color{muted}\t}};
+  }
+\end{tikzpicture}
+\end{center}
+
+\section*{\sffamily 要約}
+\begin{itemize}\setlength{\itemsep}{1pt}
+\item 最終版 hw\_d3（commit \texttt{e111f07}）は、Full HD の 1 フレームを 0.0307 s（32.6 fps）で処理し、目標の 30 fps（0.033 s）に届いた。
+\item hw\_fx3 からの改良で、1 フレームの時間は 36\%、エネルギーは 26\% 減った。出力はどの版も同じ（MSE 3.669e-6）。
+\item 300 MHz を狙った hw\_e3・hw\_f3 は、配線の混雑で周波数がかえって下がり、不採用とした。
+\item 角度の圧縮（中心化と予測符号化）、arctan／arcsin による出力の対応付け、推定器の構成「LN・CONV・SKIP・TANH・SIN」は、村松先生のアイディアである。
+\end{itemize}
+
+%-------------------------------------------------------------------------
+\section*{\sffamily 1\quad システム構成}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[node distance=4mm and 6mm]
+  % host
+  \node[box=host,minimum width=34mm,minimum height=30mm] (host) {MATLAB\\[2pt]MEX\\[2pt]XRT\\[4pt]{\scriptsize ホスト PC}};
+  % card
+  \node[box=hw,minimum width=30mm,right=24mm of host,yshift=21mm] (cu1) {CU 1\\{\scriptsize SLR3}};
+  \node[box=hw,minimum width=30mm,below=5mm of cu1] (cu2) {CU 2\\{\scriptsize SLR2}};
+  \node[draw=muted,fill=white,rounded corners=2pt,minimum width=30mm,minimum height=8mm,below=5mm of cu2,
+        font=\sffamily\small,text=muted,align=center] (shell) {シェル（XDMA）\\{\scriptsize SLR1}};
+  \node[box=hw,minimum width=30mm,below=5mm of shell] (cu3) {CU 3\\{\scriptsize SLR0}};
+  \node[box=mem,minimum width=18mm,right=8mm of cu1] (d3) {DDR[3]};
+  \node[box=mem,minimum width=18mm,right=8mm of cu2] (d2) {DDR[2]};
+  \node[box=mem,minimum width=18mm,right=8mm of cu3] (d0) {DDR[0]};
+  \draw[<->,line width=0.7pt] (cu1) -- (d3);
+  \draw[<->,line width=0.7pt] (cu2) -- (d2);
+  \draw[<->,line width=0.7pt] (cu3) -- (d0);
+  \begin{scope}[on background layer]
+    \node[group,fit=(cu1)(cu3)(d3)(d0),label={[lbl]above:Alveo U250（xcu250，3 CU，300 MHz 指定）}] (card) {};
+  \end{scope}
+  \draw[<->,line width=1pt] (host.east) -- node[lbl,above]{PCIe} (card.west|-host.east);
+  % note
+  \node[lbl,anchor=north west,text width=60mm,align=left] at ($(d3.north east)+(4mm,0)$)
+    {各 CU は 1 フレーム全体を受け持つ。\\3 CU で 3 フレームを並行に処理する。\\
+     CU のポートは同じ SLR の DDR バンクだけにつなぐ。\\[3pt]
+     1 フレーム $1080\times1920$ ＝ $270\times480$ ブロック（$4\times4$）。\\
+     41 ブロック行ずつ 7 バンドに分け、\\上下に 7 行の重なり（計 55 行）を持たせる。};
+\end{tikzpicture}
+\caption{カードの構成。3 つの計算ユニット（CU）が別々の SLR と DDR バンクを使う。}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}
+  \tikzset{w/.style={minimum width=#1}}
+  % DDR, DCT/IDCT and the band buffers
+  \node[box=mem,w=17mm] (src) at (0,0) {入力画像\\{\scriptsize DDR}};
+  \node[box,w=20mm]     (dct) at (2.45,0) {DCT\\{\scriptsize 2 画素/サイクル}};
+  \node[box=mem,w=18mm] (A)   at (4.9,0) {バッファ A\\{\scriptsize URAM}};
+  \node[box=mem,w=17mm] (dst) at (0,-2.5) {出力画像\\{\scriptsize DDR}};
+  \node[box,w=20mm]     (idct) at (2.45,-2.5) {IDCT\\{\scriptsize 前のバンド}};
+  \node[box=mem,w=18mm] (B)   at (4.9,-2.5) {バッファ B\\{\scriptsize URAM}};
+  \draw[flow] (src) -- (dct);
+  \draw[flow] (dct) -- (A);
+  \draw[flow] (B) -- (idct);
+  \draw[flow] (idct) -- (dst);
+  \draw[flow,dashed,draw=muted] (B) -- node[lbl,right,align=left]{原子の拡張\\（シフト）} (A);
+  % one stage
+  \node[box,w=19mm]     (gather) at (8.0,0) {gather\\{\scriptsize 近傍の係数}};
+  \node[box=est,w=17mm] (est)    at (10.75,0) {推定器\\{\scriptsize 図 3}};
+  \node[box,w=23mm]     (coll)   at (13.75,0) {collectAngles\\{\scriptsize 角度の圧縮}};
+  \node[box,w=60mm]     (rot)    at (10.4,-2.5) {rotate\\{\scriptsize Givens 回転を 1 サイクルに 2 つ，5 列並列}};
+  \node[box=mem,w=14mm] (qmem)   at (15.1,-2.5) {qmem\\{\scriptsize DDR}};
+  \draw[flow] (A) -- (gather);
+  \draw[flow] (gather) -- node[lbl,above]{特徴} (est);
+  \draw[flow] (est) -- node[lbl,above]{角度} (coll);
+  \draw[flow] (gather.south) -- node[lbl,left]{ブロック} (gather.south|-rot.north);
+  \draw[flow] (coll.south-|12.9,0) -- node[lbl,left]{角度} (12.9,0|-rot.north);
+  \draw[<->,line width=0.7pt,draw=ink] (coll.south-|15.1,0) -- node[lbl,right,align=left]{分析で書き\\合成で読む} (qmem.north);
+  \draw[flow] (rot) -- (B);
+  \begin{scope}[on background layer]
+    \node[group,fit=(gather)(coll)(rot)(qmem),label={[lbl]above:1 段（DATAFLOW）：分析 5 段 → 合成 5 段．合成では推定器は休み，角度は qmem から読む}] {};
+  \end{scope}
+\end{tikzpicture}
+\caption{1 つの CU の中。バンドごとに DCT と前のバンドの IDCT を重ねて行い、分析と合成の 10 段を A → B の同じ回路で処理する。段の間で B → A に原子の拡張を行う。}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[node distance=4mm and 4.5mm]
+  \node[box=est,minimum width=14mm] (in) {特徴\\{\scriptsize $n_F\le135$}};
+  \node[box=est,right=of in] (ln) {LN};
+  \node[box=est,right=7mm of ln] (c1) {CONV\\{\scriptsize $n_F\!\to\!n_H$}};
+  \node[box=est,right=of c1] (t1) {TANH};
+  \node[box=est,right=of t1] (c2) {CONV\\{\scriptsize $n_H\!\to\!n_F$}};
+  \node[circle,draw=est,fill=white,line width=0.6pt,inner sep=1pt,right=of c2,font=\sffamily] (add) {$+$};
+  \node[box=est,right=9mm of add] (co) {CONV\\{\scriptsize $n_F\!\to\!n_A$}};
+  \node[box=est,right=of co] (out) {TANH\\$\to$ ASIN};
+  \node[box=est,right=of out,minimum width=12mm] (ang) {角度\\$\theta$};
+  \draw[flow] (in) -- (ln);
+  \draw[flow] (ln) -- (c1);
+  \draw[flow] (c1) -- (t1);
+  \draw[flow] (t1) -- (c2);
+  \draw[flow] (c2) -- (add);
+  \draw[flow] (add) -- (co);
+  \draw[flow] (co) -- (out);
+  \draw[flow] (out) -- (ang);
+  \coordinate (fork) at ($(ln.east)!0.5!(c1.west)$);
+  \coordinate (forktop) at ($(fork)+(0,10mm)$);
+  \draw[flow] (fork) -- ++(0,9mm) -| node[lbl,above,pos=0.25]{SKIP} (add.north);
+  \begin{scope}[on background layer]
+    \node[group,fit=(c1)(add)(forktop),label={[lbl]below:残差ブロック $\times3$}] {};
+  \end{scope}
+  \node[lbl,below=9mm of c2,text width=150mm,align=left]
+    {CONV は各ブロックに同じ重みをかける全結合層（$n_H=45$：段 0，$24$：段 1〜4）。固定小数点で，5 ブロックを並列に，\\
+     1 サイクルに 24 入力 × 2 出力ずつ積和する（hw\_d3）。出力は $\theta=\arcsin(\tanh z)$ で角度の範囲に対応付ける。};
+\end{tikzpicture}
+\caption{推定器の構成「LN・CONV・SKIP・TANH・SIN」（村松先生のアイディア）。段ごとに別の重みを持つ 5 つの推定器を、同じ回路で切り替えて使う。}
+\end{figure}
+
+%-------------------------------------------------------------------------
+\section*{\sffamily 2\quad 速度とエネルギーの推移}
+
+ボトルネックを cosim の dataflow プロファイルで探し、1 つずつ取り除いた。どの版も Full HD、3 CU、MSE 3.669e-6 で、出力は変わらない。
+灰色は試したが採用しなかった版。
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  width=0.98\linewidth,height=62mm,
+  ybar,bar width=9pt,
+  ymin=0,ymax=0.050,scaled y ticks=false,set layers,bar width=12pt,
+  ylabel={1 フレームの時間 [s]},
+  symbolic x coords={fx3,ca3,ga3,gp3,ab3,c3b,c3,d3,e3,f3},
+  xtick={fx3,ca3,ga3,gp3,ab3,c3b,c3,d3,e3,f3},
+  xticklabel style={font=\sffamily\small},
+  yticklabel style={font=\sffamily\scriptsize,/pgf/number format/fixed,/pgf/number format/precision=3},
+  ylabel style={font=\sffamily\small},
+  axis line style={draw=grid},major tick style={draw=grid},
+  ymajorgrids,grid style={draw=grid!60},
+  axis x line*=bottom,axis y line*=left,
+  nodes near coords,
+  nodes near coords style={font=\sffamily\scriptsize,rotate=90,anchor=east,inner sep=2pt,/pgf/number format/fixed,/pgf/number format/fixed zerofill,/pgf/number format/precision=4},
+  enlarge x limits=0.06,
+  clip=false,
+]
+\addplot[fill=hw,draw=none,bar shift=0pt,nodes near coords style={text=white}] coordinates {(fx3,0.0478) (ca3,0.0460) (ga3,0.0420) (gp3,0.0392) (ab3,0.0361) (c3,0.0343) (d3,0.0307)};
+\addplot[fill=reject,draw=none,bar shift=0pt,nodes near coords style={text=ink}] coordinates {(c3b,0.0363) (e3,0.0309) (f3,0.0316)};
+\pgfonlayer{axis grid}\draw[dashed,draw=ink,line width=0.7pt] ([xshift=-12pt]axis cs:fx3,0.0333) -- ([xshift=12pt]axis cs:f3,0.0333)
+  node[right,font=\sffamily\scriptsize,text=ink,align=left]{30 fps\\0.0333 s};\endpgfonlayer
+\end{axis}
+\end{tikzpicture}
+\caption{1 フレームの時間（MATLAB からの呼び出しを含む）。hw\_d3 で 30 fps を超えた。}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  width=0.98\linewidth,height=52mm,
+  ybar,bar width=9pt,
+  ymin=0,ymax=3.3,
+  ylabel={1 フレームのエネルギー [J]},
+  symbolic x coords={fx3,ca3,ga3,gp3,ab3,c3b,c3,d3,e3,f3},
+  xtick={fx3,ca3,ga3,gp3,ab3,c3b,c3,d3,e3,f3},
+  xticklabel style={font=\sffamily\small},
+  yticklabel style={font=\sffamily\scriptsize},
+  ylabel style={font=\sffamily\small},
+  axis line style={draw=grid},major tick style={draw=grid},
+  ymajorgrids,grid style={draw=grid!60},
+  axis x line*=bottom,axis y line*=left,
+  nodes near coords,
+  nodes near coords style={font=\sffamily\scriptsize,text=ink,/pgf/number format/fixed,/pgf/number format/fixed zerofill,/pgf/number format/precision=2},
+  enlarge x limits=0.06,
+]
+\addplot[fill=hw,draw=none,bar shift=0pt] coordinates {(fx3,2.89) (ca3,2.77) (ga3,2.57) (gp3,2.44) (ab3,2.29) (c3,2.19) (d3,2.13)};
+\addplot[fill=reject,draw=none,bar shift=0pt] coordinates {(c3b,2.30) (e3,2.00) (f3,2.04)};
+\end{axis}
+\end{tikzpicture}
+\caption{1 フレームのエネルギー（カードの負荷時の電力 × 1 フレームの時間）。値は版ごとに別の日に測ったもの。}
+\end{figure}
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{llr}
+\toprule
+版 & 変更内容 & 1 フレーム \\
+\midrule
+hw\_ca3 & DDR への角度の書き込みを段ごとに 1 回のバーストにした & 0.0460 s \\
+hw\_ga3 & gather を 1 本のパイプラインにまとめた（段 1〜4：104 → 72 サイクル/グループ） & 0.0420 s \\
+hw\_gp3 & チャネルが重ならない 2 つの Givens 回転を 1 サイクルで行う & 0.0392 s \\
+hw\_ab3 & LN を 1 本のパイプラインに，DCT／IDCT を 2 画素/サイクルに & 0.0361 s \\
+hw\_c3  & 回転で，タイルの書き出しと次のタイルの読み込みを重ねた & 0.0343 s \\
+\textbf{hw\_d3} & \textbf{残差ブロックの CONV を 1 サイクル 2 出力に（段 0：270 → 150 サイクル/グループ）} & \textbf{0.0307 s} \\
+\midrule
+\color{muted}hw\_c3b & \color{muted}回転のバッファを 2 つにした（270 MHz に下がり不採用） & \color{muted}0.0363 s \\
+\color{muted}hw\_e3 & \color{muted}CONV を止まらないパイプラインにした（285 MHz，不採用） & \color{muted}0.0309 s \\
+\color{muted}hw\_f3 & \color{muted}hw\_e3 に加えて回転も同様にした（280 MHz，不採用） & \color{muted}0.0316 s \\
+\bottomrule
+\end{tabular}
+\caption{各版の変更内容。}
+\end{table}
+
+%-------------------------------------------------------------------------
+\section*{\sffamily 3\quad 300 MHz への挑戦}
+
+hw\_d3 は 300 MHz に 0.14 ns 足りず、288 MHz に自動で下げられた。違反の 9 割は CONV の中で、パイプラインを止める信号が多数のレジスタと DSP に配られていることが原因だった。
+そこで CONV（hw\_e3）と回転（hw\_f3）を止まらないパイプライン（free-running）に組み直した。
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  width=0.98\linewidth,height=58mm,
+  xbar,bar width=6pt,
+  xmin=0,xmax=6400,scaled x ticks=false,
+  xlabel={タイミング違反の経路の本数},
+  symbolic y coords={その他,メモリ接続,LN など,DCT／IDCT,回転,CONV（FC）},
+  ytick=data,
+  y dir=reverse,
+  yticklabel style={font=\sffamily\small},
+  xticklabel style={font=\sffamily\scriptsize},
+  xlabel style={font=\sffamily\small},
+  axis line style={draw=grid},major tick style={draw=grid},
+  xmajorgrids,grid style={draw=grid!60},
+  axis x line*=bottom,axis y line*=left,
+  nodes near coords,nodes near coords style={font=\sffamily\scriptsize,text=ink},
+  legend style={font=\sffamily\small,draw=none,at={(0.98,0.97)},anchor=north east},
+  legend cell align=left,
+  enlarge y limits=0.12,
+]
+\addplot[fill=muted,draw=none] coordinates {(5424,CONV（FC）) (178,回転) (68,DCT／IDCT) (87,LN など) (55,メモリ接続) (36,その他)};
+\addplot[fill=hw,draw=none] coordinates {(114,CONV（FC）) (859,回転) (114,DCT／IDCT) (25,LN など) (17,メモリ接続) (25,その他)};
+\legend{{hw\_d3（5{,}848 本）},{hw\_e3（1{,}154 本）}}
+\end{axis}
+\end{tikzpicture}
+\caption{違反の経路の場所。CONV の違反は 5,424 本から 114 本に減ったが、最悪の経路が回転や DCT／IDCT に移った。}
+\end{figure}
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{lrrr}
+\toprule
+ & \textbf{hw\_d3} & hw\_e3 & hw\_f3 \\
+\midrule
+変更 & ― & CONV & CONV と回転 \\
+クロック & \textbf{288 MHz} & 285 MHz & 280 MHz \\
+配線後の最悪スラック & $-0.138$ ns & $-0.176$ ns & $-0.242$ ns \\
+違反の本数 & 5,848 & 1,154 & 2,107 \\
+cosim のサイクル数（$80\times200$） & 573,069 & 567,681 & 567,465 \\
+1 CU のカーネル時間 & \textbf{85.5 ms} & 86.9 ms & 88.3 ms \\
+1 フレームの時間 & \textbf{0.0307 s} & 0.0309 s & 0.0316 s \\
+\bottomrule
+\end{tabular}
+\caption{300 MHz を狙った 2 つの版。どちらも周波数が下がり、hw\_d3 より遅くなった。}
+\end{table}
+
+\paragraph{\sffamily わかったこと}
+残る違反はどのブロックでも $-0.17$ ns 前後で、遅延の 85\% が配線である。回路の段数ではなく、3 CU を詰めたときの配線の混み具合が上限を決めている。
+ブロックを 1 つずつ直しても最悪の経路が別の場所に移るだけで、修正で FF が増える分、悪化することもある。300 MHz で得られるのは約 4\% で、1 回のビルドに約 20 時間かかるため、ここで打ち切った。
+
+\paragraph{\sffamily 電力の再計測}
+hw\_e3 の電力が低く出たので、12 月 21 日に d3 → e3 → d3 → e3 の順に交互に測り直した（2 回の平均）。
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{lrrr}
+\toprule
+ & hw\_d3 & hw\_e3 & 差 \\
+\midrule
+消費電力（負荷時） & 68.8 W & 65.5 W & $-3.4$ W \\
+消費電力（アイドル時） & 48.3 W & 48.1 W & ほぼ同じ \\
+負荷時 $-$ アイドル時 & 20.6 W & 17.4 W & $-16$\% \\
+1 フレームの時間 & 0.0305 s & 0.0310 s & $+2$\% \\
+1 フレームのエネルギー & 2.10 J & 2.03 J & $-3$\% \\
+\bottomrule
+\end{tabular}
+\caption{同じ日に測った電力。hw\_e3 の電力が低いのは本当の差だが、エネルギーの差は 3\% にとどまる。}
+\end{table}
+
+止まらないパイプラインにして、止める信号を配る回路が減ったためと考えている。速度を優先して、最終版は hw\_d3 とする。
+
+%-------------------------------------------------------------------------
+\section*{\sffamily 4\quad 最終版 hw\_d3 の諸元}
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{ll}
+\toprule
+デバイス & Alveo U250（xilinx\_u250\_gen3x16\_xdma\_4\_1），Vitis 2024.1 \\
+構成 & 3 CU（SLR3／SLR2／SLR0），各 CU が別の DDR バンクを使う \\
+クロック & 288 MHz（300 MHz 指定から自動で下がった） \\
+1 CU の資源 & LUT 96.5k，DSP 1,883，BRAM 415 \\
+処理 & 7 バンド × 41 ブロック行（重なり 7 行），分析 5 段・合成 5 段 \\
+性能 & 85.5 ms/フレーム/CU，0.0307 s/フレーム（32.6 fps，3 CU） \\
+電力 & 負荷時 69.3 W，2.13 J/フレーム（12 月 21 日の再測定では 68.8 W，2.10 J） \\
+精度 & MSE 3.669e-6（固定小数点モデルの 1.0008 倍） \\
+コミット & \texttt{f71b880}，\texttt{f8a0180}，\texttt{0d9d22d}，\texttt{e111f07}（feature/salsuncodesign） \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\vspace{6mm}
+{\small\color{muted}角度の圧縮（中心化と予測符号化）、arctan／arcsin による出力の対応付け、推定器の構成「LN・CONV・SKIP・TANH・SIN」は、村松先生のアイディアである。}
+
+\end{document}
