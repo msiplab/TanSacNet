@@ -1,18 +1,20 @@
 function T = evaluate_salsun2d_baselines(options)
-%EVALUATE_SALSUN2D_BASELINES Image quality of SA-LSUN against block DCT and fixed-angle LSUN
+%EVALUATE_SALSUN2D_BASELINES Dimensionality reduction of SA-LSUN against block DCT and fixed-angle LSUN
 %
 %   T = evaluate_salsun2d_baselines() compares the reconstruction MSE of
 %   the trained SA-LSUN (ParamsFile, default the estimators of the U250
 %   kernel) with conventional transforms, all keeping 2 of the 16
-%   coefficients of each 4 x 4 block, on held-out wave data: frames
-%   551-700 of the training simulation and the independent simulations A
-%   and B of evaluate_heldout_sweep (every Step-th frame of each). Methods:
+%   coefficients of each 4 x 4 block. The aim of SA-LSUN is dimensionality
+%   reduction, not coding: the angles that the estimators compute from the
+%   input (161 per block) are part of the transform and are not counted as
+%   kept dimensions. Methods:
 %
 %   - block DCT, 2 fixed coefficients: the two with the largest mean energy
 %     on the training frames 2-150 (they are the DC and the coefficient of
-%     channel 9, the ones the SA-LSUN mask keeps)
+%     channel 9, the ones the SA-LSUN mask keeps; the same holds for the
+%     natural images below)
 %   - block DCT, the 2 largest coefficients of each block (a reference:
-%     the positions would have to be sent as side information)
+%     the kept coefficients change from block to block)
 %   - LSUN with zero angles (equal to the fixed-coefficient DCT for this
 %     mask)
 %   - LSUN with constant angles: the circular mean over the blocks of the
@@ -22,17 +24,31 @@ function T = evaluate_salsun2d_baselines(options)
 %   - SA-LSUN, floating point, and its fixed-point model of the FPGA
 %     kernel (salsun2d_band_fixed_model, AngleBits)
 %
+%   Data 'wave' (default): held-out wave data, frames 551-700 of the
+%   training simulation and the independent simulations A and B of
+%   evaluate_heldout_sweep (every Step-th frame of each), one column of T
+%   per set. Data 'natural': the test images of MATLAB in NaturalImages
+%   (Image Processing Toolbox), in gray scale, minus Offset (0.5, so that
+%   the coefficients stay within the range of the kernel); images whose
+%   shorter side is at least 512 are resized to 512 on that side and
+%   cropped to the central 512 x 512, the others cropped to multiples of 4.
+%   One column of T per image; the summary gives the mean MSE, the mean
+%   PSNR (peak 1) and the mean of the per-image differences in dB.
+%
 %   T has one row per method with the MSE of each data set and the ratio
 %   to the fixed-point SA-LSUN; it is also saved to OutputFile if given.
 %
-%   Result (Step 10, 15 frames per set, estimators of the U250 kernel,
-%   LSUN trained for 400 epochs), MSE x 1e-6 for frames 551-700 / A / B:
-%   DCT fixed 417 / 748 / 472; DCT best per block 219 / 458 / 245; LSUN
-%   zero angles 417 / 748 / 472; LSUN mean angles 565 / 979 / 628; LSUN
-%   learned shared angles 270 / 523 / 317; SA-LSUN float 4.16 / 10.3 /
-%   5.18; SA-LSUN fixed-point 4.19 / 10.3 / 5.21.
+%   Results (estimators of the U250 kernel, LSUN trained for 400 epochs):
+%   wave data (Step 10, 15 frames per set), MSE x 1e-6 for frames
+%   551-700 / A / B: DCT fixed 417 / 748 / 472; DCT best per block 219 /
+%   458 / 245; LSUN zero angles 417 / 748 / 472; LSUN mean angles 565 / 979
+%   / 628; LSUN learned shared angles 270 / 523 / 317; SA-LSUN float 4.16 /
+%   10.3 / 5.18; SA-LSUN fixed-point 4.19 / 10.3 / 5.21. Natural images
+%   (the 16 default images), mean PSNR: DCT fixed 28.3 dB, DCT best per
+%   block 31.0 dB, LSUN mean angles 26.6 dB, LSUN learned shared angles
+%   30.9 dB, SA-LSUN float 43.5 dB, fixed-point 43.4 dB.
 %
-% Requirements: MATLAB R2026b
+% Requirements: MATLAB R2026b, Image Processing Toolbox (Data 'natural')
 %
 % Copyright (c) 2026, Shogo MURAMATSU
 %
@@ -50,7 +66,13 @@ arguments
         'c_tanh_asin_r3w033_tR4_1600ep_seed0.mat')
     options.LsunFile = fullfile(fileparts(mfilename('fullpath')),'results', ...
         'lsun_invariant_400ep','none.mat')
+    options.Data {mustBeMember(options.Data,{'wave','natural'})} = 'wave'
     options.Step (1,1) double {mustBeInteger,mustBePositive} = 10
+    options.NaturalImages cell = {'cameraman.tif','peppers.png','rice.png','office_1.jpg', ...
+        'kobi.png','lighthouse.png','yellowlily.jpg','flamingos.jpg','parkavenue.jpg', ...
+        'sherlock.jpg','fabric.png','liftingbody.png','westconcordaerial.png', ...
+        'street1.jpg','wagon.jpg','pears.png'}
+    options.Offset (1,1) double = 0.5
     options.AngleBits (1,1) double {mustBeInteger,mustBePositive} = 10
     options.OutputFile = ''
 end
@@ -61,21 +83,22 @@ P = R.params;
 dec = [4 4];
 Cvh = double(P.Cvh);
 nKeep = nnz(P.Mask);
-step = options.Step;
 
-%% Data
+%% Data: one cell per set (frames along the third dimension)
 uTr = single(salsun2d_wave_data());
 uTr = uTr(:,:,2:150);
-uHo = single(salsun2d_wave_data(Frames=[551 700]));
-uHo = uHo(:,:,1:step:end);
-uA = single(salsun2d_wave_data(Epicenters=[0.9 2.0; 2.1 1.1],Amplitudes=[10; 7]));
-uA = uA(:,:,2:step:end);
-uB = single(salsun2d_wave_data(Epicenters=[1.0 1.8]));
-uB = uB(:,:,2:step:end);
-sets = {uHo, uA, uB};
-setNames = ["HeldOut","SimA","SimB"];
-fprintf('%d / %d / %d frames of %d x %d, %d of %d coefficients kept\n', ...
-    size(uHo,3),size(uA,3),size(uB,3),size(uHo,1),size(uHo,2),nKeep,prod(dec));
+if strcmp(options.Data,'wave')
+    step = options.Step;
+    uHo = single(salsun2d_wave_data(Frames=[551 700]));
+    uA = single(salsun2d_wave_data(Epicenters=[0.9 2.0; 2.1 1.1],Amplitudes=[10; 7]));
+    uB = single(salsun2d_wave_data(Epicenters=[1.0 1.8]));
+    sets = {uHo(:,:,1:step:end), uA(:,:,2:step:end), uB(:,:,2:step:end)};
+    setNames = ["HeldOut","SimA","SimB"];
+else
+    sets = cellfun(@(f) naturalImage(f,options.Offset),options.NaturalImages,'UniformOutput',false);
+    setNames = string(matlab.lang.makeValidName(options.NaturalImages));
+end
+fprintf('%s data: %d sets, %d of %d coefficients kept\n',options.Data,numel(sets),nKeep,prod(dec));
 
 %% Block DCT with fixed coefficients (largest mean energy on the training frames)
 E = zeros(prod(dec),1);
@@ -100,9 +123,8 @@ for t = 1:10:size(uTr,3)
         acc{k} = acc{k} + sum(exp(1i*double(theta{k})),2);
     end
 end
-nBlks = size(theta{1},2);
-Pmean = constantAngles(P,cellfun(@(a) repmat(single(angle(a)),1,nBlks),acc,'UniformOutput',false));
-Pzero = constantAngles(P,cellfun(@(a) zeros(size(a,1),nBlks,'single'),theta,'UniformOutput',false));
+Pmean = sharedAngles(P,cellfun(@(a) single(angle(a)),acc,'UniformOutput',false));
+Pzero = sharedAngles(P,cellfun(@(a) zeros(size(a,1),1,'single'),acc,'UniformOutput',false));
 [pQ,q] = salsun2d_band_fixed_model(P,AngleBits=options.AngleBits);
 
 %% Methods
@@ -111,16 +133,17 @@ methods = {
     "DCT, 2 largest per block (reference)", @(x) dctLargest(double(x),Cvh,dec,nKeep)
     "LSUN, zero angles",                    @(x) salsun2d_infer(x,Pzero)
     "LSUN, mean learned angles",            @(x) salsun2d_infer(x,Pmean)
+    "LSUN, learned shared angles",          []
+    "SA-LSUN, float",                       @(x) salsun2d_infer(x,P)
+    "SA-LSUN, FPGA fixed-point",            @(x) salsun2d_infer(x,pQ,Quantizer=q,EstimatorTags=true)
     };
 if ~isempty(options.LsunFile) && isfile(options.LsunFile)
     L = load(options.LsunFile,'params');
-    methods(end+1,:) = {"LSUN, learned shared angles", @(x) salsun2d_infer(x,L.params)};
+    methods{5,2} = @(x) salsun2d_infer(x,L.params);
 else
     fprintf('No trained LSUN (%s): train it with train_salsun2d_lsun\n',options.LsunFile);
+    methods(5,:) = [];
 end
-methods(end+1,:) = {"SA-LSUN, float", @(x) salsun2d_infer(x,P)};
-methods(end+1,:) = {"SA-LSUN, FPGA fixed-point", ...
-    @(x) salsun2d_infer(x,pQ,Quantizer=q,EstimatorTags=true)};
 
 M = zeros(size(methods,1),numel(sets));
 for j = 1:numel(sets)
@@ -133,22 +156,54 @@ for j = 1:numel(sets)
 end
 T = array2table([M, M./M(end,:)],'RowNames',[methods{:,1}], ...
     'VariableNames',[setNames, "Ratio" + setNames]);
-fprintf('\nMSE x 1e-6 (ratio to the fixed-point SA-LSUN, in dB)\n');
-for i = 1:size(methods,1)
-    fprintf('%-38s',methods{i,1});
-    fprintf(' | %8.3f (%+5.1f dB)',[M(i,:)*1e6; 10*log10(M(i,:)./M(end,:))]);
-    fprintf('\n');
+dB = 10*log10(M./M(end,:));
+if strcmp(options.Data,'wave')
+    fprintf('\nMSE x 1e-6 (difference to the fixed-point SA-LSUN)\n');
+    for i = 1:size(methods,1)
+        fprintf('%-38s',methods{i,1});
+        fprintf(' | %8.3f (%+5.1f dB)',[M(i,:)*1e6; dB(i,:)]);
+        fprintf('\n');
+    end
+else
+    fprintf('\n%d images: mean MSE x 1e-4, mean PSNR, mean difference to the fixed-point SA-LSUN (range)\n', ...
+        numel(sets));
+    for i = 1:size(methods,1)
+        fprintf('%-38s %8.3f %7.2f dB %+6.2f dB (%+.1f .. %+.1f)\n',methods{i,1},mean(M(i,:))*1e4, ...
+            mean(10*log10(1./M(i,:))),mean(dB(i,:)),min(dB(i,:)),max(dB(i,:)));
+    end
 end
 if ~isempty(options.OutputFile)
-    save(options.OutputFile,'T','zone','step');
+    save(options.OutputFile,'T','zone','options');
 end
 end
 
-function P = constantAngles(P,angles)
-P.V0.Estimator = struct('Type','constant','Angles',angles{1});
-for iStage = 1:numel(P.Stages)
-    P.Stages(iStage).Estimator = struct('Type','constant','Angles',angles{iStage+1});
+function u = naturalImage(name,offset)
+u = im2double(imread(name));
+if size(u,3) == 3
+    u = rgb2gray(u);
 end
+s = min(size(u));
+if s >= 512
+    u = min(max(imresize(u,512/s,'bicubic','Antialiasing',true),0),1);
+    n = [512 512];
+else
+    n = floor(size(u)/4)*4;
+end
+r0 = floor((size(u,1)-n(1))/2);
+c0 = floor((size(u,2)-n(2))/2);
+u = single(u(r0+(1:n(1)),c0+(1:n(2))) - offset);
+end
+
+function P = sharedAngles(P,angles)
+% the same angles for every block, for any image size
+P.V0.Estimator = struct('Angles',angles{1},'Function',@repeatAngles);
+for iStage = 1:numel(P.Stages)
+    P.Stages(iStage).Estimator = struct('Angles',angles{iStage+1},'Function',@repeatAngles);
+end
+end
+
+function theta = repeatAngles(Y,est,q)
+theta = repmat(q(cast(est.Angles,'like',Y),'angles'),1,size(Y,2)*size(Y,3));
 end
 
 function y = dctLargest(x,Cvh,dec,n)
