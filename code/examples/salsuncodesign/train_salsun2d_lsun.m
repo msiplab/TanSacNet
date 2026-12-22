@@ -11,9 +11,10 @@ function results = train_salsun2d_lsun(options)
 %   (LsunFile).
 %
 %   Options: MaxEpochs (400), OutputDir (results/lsun_invariant_<epochs>ep),
-%   Seed (0). Requires a GPU for practical training times (about 23 s per
-%   epoch on a Quadro RTX 6000; 200 and 400 epochs give the same MSE
-%   within 0.1%).
+%   Seed (0), TrainingData (default [], the wave data; e.g.
+%   salsun2d_natural_data for natural images). Requires a GPU for
+%   practical training times (about 23 s per epoch on a Quadro RTX 6000;
+%   200 and 400 epochs give the same MSE within 0.1%).
 %
 % Requirements: MATLAB R2026b, Deep Learning Toolbox
 %
@@ -32,6 +33,7 @@ arguments
     options.MaxEpochs (1,1) double {mustBeInteger,mustBePositive} = 400
     options.OutputDir = ''
     options.Seed (1,1) double = 0
+    options.TrainingData {mustBeNumeric} = []
 end
 here = fileparts(mfilename('fullpath'));
 addpath(here,fullfile(here,'..','..'),fullfile(here,'..','salsun'));
@@ -41,7 +43,7 @@ if isempty(outputDir)
 end
 results = train_salsun2d_variants(Variants={'none'},MaxEpochs=options.MaxEpochs, ...
     MiniBatchSize=8,NumCoefs=2,Crop=[300 300],NumFrames=149,OutputDir=outputDir, ...
-    Seed=options.Seed,StatsModes={'image'}, ...
+    Seed=options.Seed,StatsModes={'image'},TrainingData=options.TrainingData, ...
     EstimatorFunction=@salsun2d_invariant_estimator, ...
     EstimatorExtractor=@salsun2d_extract_invariant);
 end

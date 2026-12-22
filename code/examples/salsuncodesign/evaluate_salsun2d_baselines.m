@@ -10,15 +10,15 @@ function T = evaluate_salsun2d_baselines(options)
 %   kept dimensions. Methods:
 %
 %   - block DCT, 2 fixed coefficients: the two with the largest mean energy
-%     on the training frames 2-150 (they are the DC and the coefficient of
-%     channel 9, the ones the SA-LSUN mask keeps; the same holds for the
-%     natural images below)
+%     on the training images (for the wave data, they are the DC and the
+%     coefficient of channel 9, the ones the SA-LSUN mask keeps; the same
+%     holds for the natural images below)
 %   - block DCT, the 2 largest coefficients of each block (a reference:
 %     the kept coefficients change from block to block)
 %   - LSUN with zero angles (equal to the fixed-coefficient DCT for this
 %     mask)
 %   - LSUN with constant angles: the circular mean over the blocks of the
-%     angles of the learned estimators on 15 training frames
+%     angles of the learned estimators on every tenth training image
 %   - LSUN with learned angles shared by every block (LsunFile, from
 %     train_salsun2d_lsun; skipped if empty or missing)
 %   - SA-LSUN, floating point, and its fixed-point model of the FPGA
@@ -32,8 +32,17 @@ function T = evaluate_salsun2d_baselines(options)
 %   the coefficients stay within the range of the kernel); images whose
 %   shorter side is at least 512 are resized to 512 on that side and
 %   cropped to the central 512 x 512, the others cropped to multiples of 4.
-%   One column of T per image; the summary gives the mean MSE, the mean
-%   PSNR (peak 1) and the mean of the per-image differences in dB.
+%   With NaturalFolder (e.g. the test images of BSDS500), all the images of
+%   that folder are used instead of NaturalImages, with the same
+%   preparation. One column of T per image; the summary gives the mean
+%   MSE, the mean PSNR (peak 1) and the mean of the per-image differences
+%   in dB.
+%
+%   TrainingData (default [], the wave training frames 2-150) gives the
+%   images from which the fixed DCT coefficients and the mean learned
+%   angles are computed; pass the training images of the networks, e.g.
+%   salsun2d_natural_data of the BSDS500 training folder for networks
+%   trained on natural images (train_salsun2d_natural).
 %
 %   T has one row per method with the MSE of each data set and the ratio
 %   to the fixed-point SA-LSUN; it is also saved to OutputFile if given.
@@ -72,7 +81,9 @@ arguments
         'kobi.png','lighthouse.png','yellowlily.jpg','flamingos.jpg','parkavenue.jpg', ...
         'sherlock.jpg','fabric.png','liftingbody.png','westconcordaerial.png', ...
         'street1.jpg','wagon.jpg','pears.png'}
+    options.NaturalFolder {mustBeTextScalar} = ''
     options.Offset (1,1) double = 0.5
+    options.TrainingData {mustBeNumeric} = []
     options.AngleBits (1,1) double {mustBeInteger,mustBePositive} = 10
     options.OutputFile = ''
 end
@@ -85,8 +96,12 @@ Cvh = double(P.Cvh);
 nKeep = nnz(P.Mask);
 
 %% Data: one cell per set (frames along the third dimension)
-uTr = single(salsun2d_wave_data());
-uTr = uTr(:,:,2:150);
+if isempty(options.TrainingData)
+    uTr = single(salsun2d_wave_data());
+    uTr = uTr(:,:,2:150);
+else
+    uTr = single(options.TrainingData);
+end
 if strcmp(options.Data,'wave')
     step = options.Step;
     uHo = single(salsun2d_wave_data(Frames=[551 700]));
@@ -95,12 +110,19 @@ if strcmp(options.Data,'wave')
     sets = {uHo(:,:,1:step:end), uA(:,:,2:step:end), uB(:,:,2:step:end)};
     setNames = ["HeldOut","SimA","SimB"];
 else
-    sets = cellfun(@(f) naturalImage(f,options.Offset),options.NaturalImages,'UniformOutput',false);
-    setNames = string(matlab.lang.makeValidName(options.NaturalImages));
+    images = options.NaturalImages;
+    if ~isempty(options.NaturalFolder)
+        files = [dir(fullfile(options.NaturalFolder,'*.jpg')); ...
+            dir(fullfile(options.NaturalFolder,'*.png')); dir(fullfile(options.NaturalFolder,'*.tif'))];
+        images = sort(fullfile({files.folder},{files.name}));
+    end
+    sets = cellfun(@(f) naturalImage(f,options.Offset),images,'UniformOutput',false);
+    [~,base] = cellfun(@fileparts,images,'UniformOutput',false);
+    setNames = string(matlab.lang.makeUniqueStrings(matlab.lang.makeValidName(base)));
 end
 fprintf('%s data: %d sets, %d of %d coefficients kept\n',options.Data,numel(sets),nKeep,prod(dec));
 
-%% Block DCT with fixed coefficients (largest mean energy on the training frames)
+%% Block DCT with fixed coefficients (largest mean energy on the training images)
 E = zeros(prod(dec),1);
 for t = 1:size(uTr,3)
     Y = blockDct(double(uTr(:,:,t)),Cvh,dec);
@@ -173,6 +195,7 @@ else
     end
 end
 if ~isempty(options.OutputFile)
+    options.TrainingData = size(options.TrainingData);   % the size only
     save(options.OutputFile,'T','zone','options');
 end
 end

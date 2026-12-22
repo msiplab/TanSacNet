@@ -38,6 +38,10 @@ function results = train_salsun2d_variants(options)
 %   Activation ('gelu' or 'tanh') their activation and OutputMapping
 %   ('linear' or 'asintanh': theta = asin(tanh(z))) the output layer.
 %
+%   TrainingData (default [], the wave equation data) trains on the given
+%   images instead (H x W x N, e.g. salsun2d_natural_data): all N images
+%   are used, cropped to Crop, and NumFrames is ignored.
+%
 %   BoundaryOperation ('Circular', default, or 'Termination', see
 %   fcn_createsalsunlgraph2d) sets the boundary operation of the network.
 %   EstimatorFunction (default fcn_createparamestimator2dlgraph) plugs in
@@ -100,6 +104,7 @@ arguments
     options.EstimatorFunction (1,1) function_handle = @tansacnet.salsun.fcn_createparamestimator2dlgraph
     options.EstimatorOptions cell = {}
     options.EstimatorExtractor = []
+    options.TrainingData {mustBeNumeric} = []
 end
 here = fileparts(mfilename('fullpath'));
 addpath(here,fullfile(here,'..','..'),fullfile(here,'..','salsun'));
@@ -113,10 +118,19 @@ coefMask = coefMask(:);
 statsModes = options.StatsModes;
 
 %% Data
-u = salsun2d_wave_data();
+if isempty(options.TrainingData)
+    u = salsun2d_wave_data();
+else
+    u = options.TrainingData;
+end
 u = single(u(1:options.Crop(1),1:options.Crop(2),:));
 [szy,szx,nTotal] = size(u);
-frames = 2:min(1+options.NumFrames,nTotal);   % frame 1 is zero for the IIR variant
+if isempty(options.TrainingData)
+    frames = 2:min(1+options.NumFrames,nTotal);   % frame 1 is zero for the IIR variant
+else
+    frames = 1:nTotal;
+    options.TrainingData = size(options.TrainingData);   % saved with the results: the size only
+end
 fprintf('Data: %d x %d, frames %d..%d, GPU: %d\n',szy,szx,frames(1),frames(end),canUseGPU);
 
 results = struct('Variant',{},'Loss',{},'Mse',{},'MseDlnetwork',{},'MaxDiffDlnetwork',{}, ...

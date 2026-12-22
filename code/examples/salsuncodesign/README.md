@@ -45,6 +45,7 @@ train on GPU ──> params (.mat) ───────────────
 | `salsun2d_infer_klt.m` | SA-LSUN with local KLT rotations instead of the estimators, a naive training-free baseline for the study below (not a local block PCA; see there) |
 | `evaluate_salsun2d_baselines.m` | Dimensionality reduction of SA-LSUN against block DCT and fixed-angle LSUN with 2 of 16 coefficients kept, on wave data or natural images (see "Comparison with block DCT and fixed-angle LSUN") |
 | `train_salsun2d_lsun.m`, `salsun2d_invariant_estimator.m`, `salsunInvariantAngleLayer.m`, `salsun2d_extract_invariant.m` | Training of the fixed-angle LSUN baseline: SA-LSUN with one set of learned angles shared by every block |
+| `salsun2d_natural_data.m`, `train_salsun2d_natural.m` | Natural training images from a folder (gray, center crop, offset) and the training of the estimators of the U250 configuration on them |
 | `salsun2d_hls_layout.m` | Fixed configuration of the HLS version and offsets of each parameter in the packed vector |
 | `salsun2d_pack_params.m` | Packs the parameters into one single vector (489,085 values) and checks the configuration |
 | `salsun2d_hls.m` | HLS version: `y = salsun2d_hls(x,w)`, explicit loops only |
@@ -612,7 +613,7 @@ trained by `train_salsun2d_lsun` on the same frames, loss and optimizer as
 the estimators (400 epochs; 200 epochs give the same MSE within 0.1%). MSE
 x 1e-6 (frames 551-700 / A / B):
 
-| method | MSE | vs. fixed-point SA-LSUN |
+| method | MSE | error above the fixed-point SA-LSUN (MSE ratio in dB) |
 |---|---|---|
 | block DCT, 2 fixed coefficients (= LSUN with zero angles) | 417 / 748 / 472 | +20.0 / +18.6 / +19.6 dB |
 | block DCT, 2 largest per block (kept coefficients vary by block; reference) | 219 / 458 / 245 | +17.2 / +16.5 / +16.7 dB |
@@ -633,7 +634,7 @@ resized to 512 on the shorter side and cropped to 512 x 512; the
 estimators and the LSUN are those trained on the wave data. The two DCT
 coefficients with the largest energy are again the DC and channel 9.
 
-| method | mean MSE x 1e-4 | mean PSNR | vs. fixed-point SA-LSUN (range over images) |
+| method | mean MSE x 1e-4 | mean PSNR | error above the fixed-point SA-LSUN (mean and range over images) |
 |---|---|---|---|
 | block DCT, 2 fixed coefficients | 21.4 | 28.3 dB | +15.1 dB (+7.6 to +18.8) |
 | block DCT, 2 largest per block (reference) | 11.6 | 31.0 dB | +12.4 dB (+4.7 to +16.1) |
@@ -648,6 +649,35 @@ on the wave data (0.12 dB on average, up to 0.5 dB), probably because their
 formats were calibrated on the wave data. The fixed-point model does not
 model the range of the coefficient path (+-4); images in [0, 1] would need
 a kernel built with `COEF_I=4`, or the offset used here.
+
+Estimators trained on natural images: `train_salsun2d_natural` trains the
+estimators of the U250 configuration (3 residual blocks, width 1/3, tanh,
+asin(tanh)) without distillation for 800 epochs on the 200 training images
+of BSDS500 (gray, center 300 x 300, minus 0.5; about 11 h on a Quadro RTX
+6000), and `train_salsun2d_lsun(TrainingData=...)` the fixed-angle LSUN on
+the same images (400 epochs). Evaluated with `TrainingData` set to the
+same images, and with `NaturalFolder` set to the 200 test images of
+BSDS500, which were not used for training. Mean MSE of the fixed-point
+SA-LSUN, with the error of the LSUN with learned shared angles trained on
+the same data in parentheses (MSE ratio in dB):
+
+| evaluation data | trained on wave data | trained on BSDS500 |
+|---|---|---|
+| 16 MATLAB images (x 1e-4) | 0.605 (+12.5 dB) | 0.123 (+20.2 dB) |
+| 200 BSDS500 test images (x 1e-4) | 1.14 (+13.7 dB) | 0.228 (+20.8 dB) |
+| wave, frames 551-700 (x 1e-6) | 4.19 (+18.1 dB) | 4.09 (+18.2 dB) |
+| wave, simulation A (x 1e-6) | 10.3 (+17.0 dB) | 4.73 (+20.4 dB) |
+| wave, simulation B (x 1e-6) | 5.21 (+17.8 dB) | 3.94 (+19.1 dB) |
+
+On natural images the error drops to about 1/5 (7-8 dB in PSNR); on the
+200 BSDS500 test images the mean PSNR is 47.6 dB, 22.3 dB above the block
+DCT with 2 fixed coefficients on average and at least 17 dB on every
+image. The error on the wave data does not grow either (less than half
+on simulation A); whether this comes from the training images or from
+training without distillation was not separated. The block DCT and the
+fixed-angle LSUN barely change. The fixed-point estimators lose 0.3 dB on
+natural images and 0.1-0.2 dB on the wave data. These estimators have not
+been run on the card.
 
 ## Fixed-point word lengths (simulated)
 
