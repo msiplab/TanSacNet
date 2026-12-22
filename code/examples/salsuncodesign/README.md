@@ -676,8 +676,17 @@ image. The error on the wave data does not grow either (less than half
 on simulation A); whether this comes from the training images or from
 training without distillation was not separated. The block DCT and the
 fixed-angle LSUN barely change. The fixed-point estimators lose 0.3 dB on
-natural images and 0.1-0.2 dB on the wave data. These estimators have not
-been run on the card.
+natural images and 0.1-0.2 dB on the wave data.
+
+On the card (hw_d3, Full HD, 3 CUs) these weights replace the deployed
+ones without a rebuild. On 6 large natural images of MATLAB (parkavenue,
+foggysf1, hallway, foggyroad, foggysf2, baby; resized to cover Full HD,
+center crop, minus 0.5) the mean MSE drops from 1.97e-5 to 3.33e-6
+(+7.7 dB, better on every image), the card matches the fixed-point model
+(1.0016 on average, at most 1.0115) and the speed is unchanged (0.0315
+s/frame). On the 3 wave frames used for the speed measurements the MSE
+grows from 3.669e-6 to 4.354e-6 (0.74 dB), unlike the 300 x 300 held-out
+data above: on wave data the better weights depend on the data.
 
 ## Fixed-point word lengths (simulated)
 
