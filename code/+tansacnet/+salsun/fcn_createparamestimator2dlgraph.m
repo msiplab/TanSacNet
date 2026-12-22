@@ -3,8 +3,9 @@ function lgraph = fcn_createparamestimator2dlgraph(lgraph,varargin)
 %
 %   The default angle estimator of tansacnet.salsun.fcn_createsalsunlgraph2d
 %   (see there for the estimator interface): local state extraction,
-%   standardization, an optional bottleneck projection, residual blocks
-%   and an output layer.
+%   standardization, an optional smoothing over the blocks
+%   ('StateSmoothingSigma'), an optional bottleneck projection, residual
+%   blocks and an output layer.
 %
 %   Input (unconnected):
 %     [Prefix 'Ext']   : p x nRows x nCols x nSamples -- the block
@@ -56,6 +57,10 @@ addParameter(p,'NoDcLeakage',false)
 % 'none', and its Epsilon
 addParameter(p,'StandardizationScope','image')
 addParameter(p,'StandardizationEpsilon',1e-8)
+% Smoothing of the standardized state over the blocks with a Gaussian
+% window of this standard deviation in blocks (salsunStateSmoothing2dLayer):
+% 0 (default) adds no layer, Inf takes the mean over the image
+addParameter(p,'StateSmoothingSigma',0,@(x) isnumeric(x) && isscalar(x) && x >= 0)
 % Layer normalization at the input of the branch of every residual block
 addParameter(p,'ResidualLayerNorm',true)
 % Activation of the residual blocks ('gelu' or 'tanh') and the mapping of
@@ -106,6 +111,12 @@ layers = [
         'Padding',p.Results.Padding)
     stdLayer
     ];
+if p.Results.StateSmoothingSigma > 0
+    layers = [layers
+        salsunStateSmoothing2dLayer('Name',[prefix 'Smooth'],...
+            'Sigma',p.Results.StateSmoothingSigma)
+        ];
+end
 % Optional bottleneck: a learned linear projection of the standardized
 % local state to BottleneckSize features, on which the residual blocks
 % and the output layer operate (fewer multiply-adds for the same

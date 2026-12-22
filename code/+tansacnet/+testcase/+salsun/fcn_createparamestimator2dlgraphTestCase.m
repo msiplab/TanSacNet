@@ -124,6 +124,89 @@ classdef fcn_createparamestimator2dlgraphTestCase < matlab.unittest.TestCase
             testCase.verifyEqual(numel(lgraph.Layers),10);
         end
 
+        function testStateSmoothingSigmaZeroAddsNoLayer(testCase)
+            import tansacnet.salsun.*
+            args = {'Prefix','Est_','TargetType','Intermediate',...
+                'NumberOfChannels',8,'NumberOfResidualBlocks',2,'Width',2};
+            lgDefault = fcn_createparamestimator2dlgraph([],args{:});
+            lgZero = fcn_createparamestimator2dlgraph([],args{:},...
+                'StateSmoothingSigma',0);
+            testCase.verifyEqual({lgZero.Layers.Name},{lgDefault.Layers.Name});
+            testCase.verifyEqual(lgZero.Connections,lgDefault.Connections);
+        end
+
+        function testStateSmoothingLayerPlacement(testCase)
+            import tansacnet.salsun.*
+            lgraph = fcn_createparamestimator2dlgraph([],...
+                'Prefix','Est_','TargetType','Intermediate',...
+                'NumberOfChannels',8,'NumberOfResidualBlocks',2,'Width',2,...
+                'StateSmoothingSigma',2);
+            smooth = lgraph.Layers(strcmp({lgraph.Layers.Name},'Est_Smooth'));
+            testCase.verifyClass(smooth,'tansacnet.salsun.salsunStateSmoothing2dLayer');
+            testCase.verifyEqual(smooth.Sigma,2);
+            % 2 residual blocks + extract + standardize + smooth + output = 6
+            testCase.verifyEqual(numel(lgraph.Layers),6);
+            conns = lgraph.Connections;
+            testCase.verifyEqual(conns.Destination(strcmp(conns.Source,'Est_Std')),{'Est_Smooth'});
+            testCase.verifyEqual(conns.Destination(strcmp(conns.Source,'Est_Smooth')),{'Est_ResBlk1'});
+        end
+
+        function testInvalidStateSmoothingSigma(testCase)
+            import tansacnet.salsun.*
+            testCase.verifyError(...
+                @() fcn_createparamestimator2dlgraph([],...
+                    'Prefix','Est_','TargetType','Intermediate',...
+                    'NumberOfChannels',8,'StateSmoothingSigma',-1), ...
+                'MATLAB:InputParser:ArgumentFailedValidation');
+        end
+
+        function testStateSmoothingInEstimator(testCase)
+            % With the same learnables, the estimator with smoothing gives
+            % the estimator without it applied to the smoothed state, and
+            % every learnable receives a finite gradient through the layer.
+            import tansacnet.salsun.*
+            nChs = 8;
+            nRows = 5;
+            nCols = 6;
+            nSamples = 2;
+            sigma = 1.5;
+            args = {'Prefix','Est_','TargetType','Intermediate',...
+                'NumberOfChannels',nChs,'NumberOfResidualBlocks',2,'Width',2,...
+                'StandardizationScope','none','Padding','zero'};
+            lgRef = fcn_createparamestimator2dlgraph([],args{:});
+            lgSm = fcn_createparamestimator2dlgraph([],args{:},...
+                'StateSmoothingSigma',sigma);
+            X = dlarray(randn(nChs,nRows,nCols,nSamples,'single'));
+            netRef = dlnetwork(lgRef,X);
+            netSm = dlnetwork(lgSm,X);
+            testCase.verifyEqual(netSm.Learnables(:,1:2),netRef.Learnables(:,1:2));
+            % random learnables, shared by both networks
+            rng(0)
+            netRef.Learnables.Value = cellfun(@(v) 0.3*randn(size(v),'like',v), ...
+                netRef.Learnables.Value,'UniformOutput',false);
+            netSm.Learnables.Value = netRef.Learnables.Value;
+
+            % Reference: the same estimator with the smoothing applied by
+            % hand between Std (none) and the first residual block
+            ext = netRef.Layers(strcmp({netRef.Layers.Name},'Est_Ext'));
+            S = salsunStateSmoothing2dLayer('Sigma',sigma).predict(ext.predict(X));
+            nAfter = {netRef.Layers.Name};
+            Y = S;
+            for name = nAfter(find(strcmp(nAfter,'Est_ResBlk1')):end)
+                Y = netRef.Layers(strcmp(nAfter,name{1})).predict(Y);
+            end
+            fmt = {'InputDataFormats','UUUU'};
+            testCase.verifyEqual(extractdata(predict(netSm,X,fmt{:})),extractdata(Y),...
+                'AbsTol',single(1e-5));
+
+            [~,grads] = dlfeval(@localModelLossFmt,netSm,X,fmt);
+            for i = 1:height(grads)
+                g = extractdata(grads.Value{i});
+                testCase.verifyTrue(all(isfinite(g),'all') && any(g~=0,'all'),...
+                    "Bad gradient for " + grads.Layer(i) + "/" + grads.Parameter(i));
+            end
+        end
+
         function testIntegrationWithInitialRotationLayer(testCase)
             import tansacnet.lsun.*
             import tansacnet.salsun.*
@@ -263,6 +346,12 @@ end
 
 function [loss,grads] = localModelLoss(net,dlX)
 Y = forward(net,dlX);
+loss = sum(Y.^2,'all');
+grads = dlgradient(loss,net.Learnables);
+end
+
+function [loss,grads] = localModelLossFmt(net,dlX,fmt)
+Y = forward(net,dlX,fmt{:});
 loss = sum(Y.^2,'all');
 grads = dlgradient(loss,net.Learnables);
 end
