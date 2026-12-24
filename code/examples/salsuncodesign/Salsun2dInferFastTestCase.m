@@ -11,7 +11,9 @@ classdef Salsun2dInferFastTestCase < matlab.unittest.TestCase
     % from the growth of single-precision rounding errors with the mask.
     % On a GPU, salsun2d_infer_fast runs salsun2d_infer_gpu. Also tests the
     % fused GPU kernel of the rotations, salsun2d_givens_gpu, against
-    % explicit rotation matrices.
+    % explicit rotation matrices. With the boundary operation
+    % 'Termination', which only the GPU path takes, the GPU path is
+    % compared with salsun2d_infer directly.
     %
     % The GPU tests are skipped (assumption failure) without a supported
     % GPU.
@@ -37,6 +39,10 @@ classdef Salsun2dInferFastTestCase < matlab.unittest.TestCase
             'default',{{}}, ...
             'fpga',{{'StandardizationScope','layer','ResidualLayerNorm',false, ...
             'Activation','tanh','OutputMapping','asintanh'}});
+        estimatorTerm = struct( ...
+            'layer',{{'StandardizationScope','layer'}}, ...
+            'fpga',{{'StandardizationScope','layer','ResidualLayerNorm',false, ...
+            'Activation','tanh','OutputMapping','asintanh'}});
         rotMode = {'V0','Stage28','Stage7'};
         transposed = {false,true};
     end
@@ -51,7 +57,10 @@ classdef Salsun2dInferFastTestCase < matlab.unittest.TestCase
     end
 
     methods (Static, Access = private)
-        function params = createParams(inputSize,estimator,withMask,seed)
+        function params = createParams(inputSize,estimator,withMask,seed,boundary)
+            if nargin < 5
+                boundary = 'Circular';
+            end
             rng(seed)
             coefMask = [];
             if withMask
@@ -59,7 +68,7 @@ classdef Salsun2dInferFastTestCase < matlab.unittest.TestCase
                 coefMask = coefMask(:);
             end
             net = salsun2d_create_test_network(inputSize,coefMask, ...
-                EstimatorOptions=estimator);
+                BoundaryOperation=boundary,EstimatorOptions=estimator);
             params = salsun2d_extract_params(net);
         end
 
@@ -211,6 +220,110 @@ classdef Salsun2dInferFastTestCase < matlab.unittest.TestCase
             % Evaluation
             testCase.verifyEqual(y,x,'AbsTol',single(1e-4), ...
                 'The unmasked transform must reconstruct its input.');
+        end
+
+        function testGpuTerminationMatchesReferenceInDouble(testCase,inputSize,estimatorTerm)
+
+            testCase.assumeTrue(canUseGPU,'No supported GPU');
+            params = salsun2d_cast_params( ...
+                testCase.createParams(inputSize,estimatorTerm,true,51,'Termination'),'double');
+            testCase.assertEqual(params.BoundaryOperation,'Termination');
+            rng(52)
+            x = rand(inputSize);
+
+            % Expected values: the reconstruction and the sums of the
+            % estimator inputs (zero at the terminated blocks)
+            [yExpctd,~,~,stageInputs] = salsun2d_infer(x,params);
+            ests = [{params.V0.Estimator}, arrayfun(@(s) s.Estimator,params.Stages(:).','UniformOutput',false)];
+            s1Expctd = zeros(16,numel(ests));
+            s2Expctd = zeros(16,numel(ests));
+            for k = 1:numel(ests)
+                ch = ests{k}.Channels;
+                s1Expctd(ch,k) = sum(stageInputs{k}(ch,:),2);
+                s2Expctd(ch,k) = sum(stageInputs{k}(ch,:).^2,2);
+            end
+
+            % Actual values
+            [yActual,s1Actual,s2Actual] = ...
+                salsun2d_infer_fast(gpuArray(x),testCase.toGpu(params),[],[]);
+
+            % Evaluation
+            testCase.verifyClass(yActual,'gpuArray');
+            testCase.verifyEqual(gather(yActual),yExpctd,'AbsTol',1e-9);
+            testCase.verifyEqual(gather(s1Actual),s1Expctd,'AbsTol',1e-9);
+            testCase.verifyEqual(gather(s2Actual),s2Expctd,'AbsTol',1e-9);
+        end
+
+        function testGpuTerminationDiffersFromCircular(testCase)
+            % The same parameters with circular boundaries give another
+            % result: the termination is not ignored
+
+            testCase.assumeTrue(canUseGPU,'No supported GPU');
+            est = {'StandardizationScope','layer'};
+            params = salsun2d_cast_params( ...
+                testCase.createParams([32 32],est,true,53,'Termination'),'double');
+            paramsC = salsun2d_cast_params( ...
+                testCase.createParams([32 32],est,true,53,'Circular'),'double');
+            rng(54)
+            x = rand(32);
+
+            % Actual values
+            y = gather(salsun2d_infer_fast(gpuArray(x),testCase.toGpu(params),[],[]));
+            yC = gather(salsun2d_infer_fast(gpuArray(x),testCase.toGpu(paramsC),[],[]));
+
+            % Evaluation
+            testCase.verifyGreaterThan(max(abs(y(:)-yC(:))),1e-3);
+        end
+
+        function testGpuTerminationSingleCloseToDouble(testCase,inputSize,estimatorTerm)
+
+            testCase.assumeTrue(canUseGPU,'No supported GPU');
+            params = testCase.createParams(inputSize,estimatorTerm,true,55,'Termination');
+            rng(56)
+            x = rand(inputSize,'single');
+
+            % Expected values
+            yDouble = salsun2d_infer(double(x),salsun2d_cast_params(params,'double'));
+            ySingle = salsun2d_infer(x,params);
+
+            % Actual values
+            yGpu = gather(salsun2d_infer_fast(gpuArray(x),testCase.toGpu(params),[],[]));
+
+            % Evaluation
+            testCase.verifyClass(yGpu,'single');
+            errRef = max(abs(double(ySingle(:)) - yDouble(:)));
+            errGpu = max(abs(double(yGpu(:)) - yDouble(:)));
+            testCase.verifyLessThanOrEqual(errGpu,2*errRef + 1e-6, ...
+                sprintf('Error from double: GPU %g, reference %g',errGpu,errRef));
+        end
+
+        function testGpuTerminationPerfectReconstruction(testCase,inputSize,estimatorTerm)
+
+            testCase.assumeTrue(canUseGPU,'No supported GPU');
+            params = testCase.createParams(inputSize,estimatorTerm,false,57,'Termination');
+            rng(58)
+            x = rand(inputSize,'single');
+
+            % Actual values
+            y = gather(salsun2d_infer_fast(gpuArray(x),testCase.toGpu(params),[],[]));
+
+            % Evaluation
+            testCase.verifyEqual(y,x,'AbsTol',single(1e-4), ...
+                'The unmasked transform must reconstruct its input.');
+        end
+
+        function testTerminationRefusedWhereUnsupported(testCase)
+            % On the CPU, and on the GPU with statistics of the frame
+
+            params = testCase.createParams([32 32],{'StandardizationScope','layer'},true,59,'Termination');
+            x = rand(32,'single');
+            testCase.verifyError(@() salsun2d_infer_fast(x,params,[],[]), ...
+                'salsun2d_infer_fast:boundary');
+
+            testCase.assumeTrue(canUseGPU,'No supported GPU');
+            paramsImage = testCase.createParams([32 32],{},true,60,'Termination');
+            testCase.verifyError(@() salsun2d_infer_fast(gpuArray(x),testCase.toGpu(paramsImage),[],[]), ...
+                'salsun2d_infer_gpu:scope');
         end
 
         function testGivensKernelMatchesMatrices(testCase,rotMode,transposed)

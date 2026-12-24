@@ -128,7 +128,11 @@ are those of the earlier code bit by bit (four trained networks), and the
 extracted parameters only gain the fields `BoundaryOperation`, `Padding` and
 `Termination`. The fast MEX inference, the HLS versions, the band designs and
 the U250 kernels support only circular boundaries and the default estimator,
-and refuse other parameters (`salsun2d_assert_plain`).
+and refuse other parameters (`salsun2d_assert_plain`). The GPU inference
+(`salsun2d_infer_fast` with a `gpuArray`, i.e. `salsun2d_infer_gpu`) also
+takes `'Termination'` with estimators that use no statistics of the frame
+(`StandardizationScope` `'layer'` or `'none'`); `salsun2d_infer_fast` on the
+CPU refuses it.
 
 ## Streaming design for the FPGA (band-wise, overlap-save)
 

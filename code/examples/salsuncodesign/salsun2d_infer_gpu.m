@@ -25,6 +25,16 @@ function [y,sum1,sum2,muUsed,sigmaUsed] = salsun2d_infer_gpu(x,params,mu,sigma)
 %   The results agree with salsun2d_infer_fast up to rounding (in double
 %   precision to about 1e-12, see Salsun2dInferFastTestCase).
 %
+%   Unlike salsun2d_infer_fast on the CPU, it also takes parameters with
+%   the boundary operation 'Termination' (see fcn_createsalsunlgraph2d
+%   and salsun2d_infer), for estimators that use no statistics of the
+%   frame (StdScope 'layer' or 'none'): the estimators take zeros for the
+%   neighbor blocks beyond the boundary, and in the stages with a
+%   termination the blocks that received the coefficients of the opposite
+%   boundary are zero for the estimator and have zero angles. The sums
+%   are those of the estimator inputs, with these zeros. The results then
+%   agree with salsun2d_infer up to rounding.
+%
 % Requirements: MATLAB R2026b, Parallel Computing Toolbox
 %
 % Copyright (c) 2026, Shogo MURAMATSU
@@ -38,8 +48,8 @@ function [y,sum1,sum2,muUsed,sigmaUsed] = salsun2d_infer_gpu(x,params,mu,sigma)
 %
 % http://msiplab.eng.niigata-u.ac.jp/
 %
-if isfield(params,'BoundaryOperation') && ~strcmp(params.BoundaryOperation,'Circular')
-    error('salsun2d_infer_gpu:boundary','Only circular boundaries are supported (use salsun2d_infer)')
+if isfield(params,'BoundaryOperation') && ~any(strcmp(params.BoundaryOperation,{'Circular','Termination'}))
+    error('salsun2d_infer_gpu:boundary','Only the boundary operations ''Circular'' and ''Termination'' are supported (use salsun2d_infer)')
 end
 dec = double(gather(params.Stride));     % sizes and indices on the host
 nDec = size(params.Cvh,1);
@@ -64,7 +74,7 @@ end
 %% Analysis (Y: nB x 16, the transpose of Y in salsun2d_infer_fast)
 blocks = reshape(permute(reshape(x,dec(1),nRows,dec(2),nCols),[2 4 1 3]),nRows*nCols,nDec);
 Y = blocks*params.Cvh.';
-[theta,s1,s2,ch,m,sg] = estimateAngles(Y,params.V0.Estimator,muUsed(:,1),sigmaUsed(:,1),measure,nRows,nCols,0);
+[theta,s1,s2,ch,m,sg] = estimateAngles(Y,params.V0.Estimator,muUsed(:,1),sigmaUsed(:,1),measure,nRows,nCols,0,[]);
 sum1(ch,1) = s1; sum2(ch,1) = s2; muUsed(ch,1) = m; sigmaUsed(ch,1) = sg;
 Y = salsun2d_givens_gpu(Y,theta,params.V0.MusW(:,1),params.V0.MusU(:,1),'V0',false);
 nStages = numel(params.Stages);
@@ -77,7 +87,11 @@ for iStage = 1:nStages
     if iStage == nStages
         nUsed = ps - 1;             % last stage: only the rotations of channel ps+1 matter
     end
-    [thetas{iStage},s1,s2,ch,m,sg] = estimateAngles(Y,st.Estimator,muUsed(:,iStage+1),sigmaUsed(:,iStage+1),measure,nRows,nCols,nUsed);
+    keep = [];
+    if isfield(st,'Termination') && ~isempty(st.Termination)
+        keep = terminationKeep(nRows,nCols,st.Termination,Y);
+    end
+    [thetas{iStage},s1,s2,ch,m,sg] = estimateAngles(Y,st.Estimator,muUsed(:,iStage+1),sigmaUsed(:,iStage+1),measure,nRows,nCols,nUsed,keep);
     sum1(ch,iStage+1) = s1; sum2(ch,iStage+1) = s2; muUsed(ch,iStage+1) = m; sigmaUsed(ch,iStage+1) = sg;
     Y = salsun2d_givens_gpu(Y,thetas{iStage},[],st.Mus(:,1),stageMode(nUsed),false);
 end
@@ -128,18 +142,41 @@ end
 Y = [0.5*(Ys+Ya), 0.5*(Ys-Ya)];
 end
 
-function [theta,s1,s2,ch,muCh,sgCh] = estimateAngles(Y,est,mu,sigma,measure,nRows,nCols,nUsed)
+function keep = terminationKeep(nRows,nCols,direction,like)
+% nB x 1, zero for the blocks that receive the coefficients of the
+% opposite boundary in an atom extension in direction (terminatedBlocks
+% in salsun2d_infer), one elsewhere
+keep = ones(nRows,nCols,'like',like);
+switch direction
+    case 'Right', keep(:,1) = 0;
+    case 'Left',  keep(:,end) = 0;
+    case 'Down',  keep(1,:) = 0;
+    case 'Up',    keep(end,:) = 0;
+    otherwise
+        error('salsun2d_infer_gpu:termination','Unknown direction %s',direction)
+end
+keep = keep(:);
+end
+
+function [theta,s1,s2,ch,muCh,sgCh] = estimateAngles(Y,est,mu,sigma,measure,nRows,nCols,nUsed,keep)
 % Angles of all blocks (nB x number of angles); as estimateAngles in
-% salsun2d_infer_fast with the blocks in the rows
+% salsun2d_infer_fast with the blocks in the rows. keep (nB x 1, or
+% empty): zero for the blocks of a terminated stage, whose state is zero
+% for the estimator and whose angles are zero
 stdScope = 'image';
 if isfield(est,'StdScope')
     stdScope = est.StdScope;
 end
-if ~isfield(est,'ResBlocks') || (isfield(est,'Padding') && ~strcmp(est.Padding,'circular')) ...
+zeroPad = isfield(est,'Padding') && strcmp(est.Padding,'zero');
+if (zeroPad || ~isempty(keep)) && strcmp(stdScope,'image')
+    error('salsun2d_infer_gpu:scope',['With the boundary operation ''Termination'' only estimators with layer ' ...
+        'standardization (or none) are supported (use salsun2d_infer)'])
+end
+if ~isfield(est,'ResBlocks') || (isfield(est,'Padding') && ~any(strcmp(est.Padding,{'circular','zero'}))) ...
         || ~any(strcmp(stdScope,{'image','layer','none'})) ...
         || (isfield(est,'Activation') && ~any(strcmp(est.Activation,{'gelu','tanh'}))) ...
         || (isfield(est,'OutputMapping') && ~any(strcmp(est.OutputMapping,{'linear','asintanh'})))
-    error('salsun2d_infer_gpu:scope',['Only estimators with circular padding, image or layer ' ...
+    error('salsun2d_infer_gpu:scope',['Only estimators with circular or zero padding, image or layer ' ...
         'standardization (or none), GELU or tanh and a linear or asin(tanh) output are supported (use salsun2d_infer)'])
 end
 useTanh = isfield(est,'Activation') && strcmp(est.Activation,'tanh');
@@ -149,6 +186,9 @@ nCh = numel(ch);
 nv = double(gather(est.Neighbor(1)));
 nh = double(gather(est.Neighbor(2)));
 Xc = Y(:,ch);                                   % nB x nCh
+if ~isempty(keep)
+    Xc = keep.*Xc;                              % terminated blocks: zero state
+end
 s1 = sum(Xc,1).';
 s2 = sum(Xc.^2,1).';
 if measure
@@ -167,7 +207,10 @@ end
 % Features: F(b,k+nNbr*(c-1)) = Xs(neighbor k of block b, c), i.e. the
 % feature c+nCh*(k-1) of salsun2d_infer_fast is column perm(.) here
 nNbr = nv*nh;
-F = reshape(Xs(neighborIndex(nRows,nCols,nv,nh),:),nRows*nCols,nNbr*nCh);
+if zeroPad
+    Xs = [Xs; zeros(1,nCh,'like',Xs)];          % the row of the blocks beyond the boundary
+end
+F = reshape(Xs(neighborIndex(nRows,nCols,nv,nh,zeroPad),:),nRows*nCols,nNbr*nCh);
 [kk,cc] = ndgrid(1:nNbr,1:nCh);
 perm = cc(:) + nCh*(kk(:)-1);
 if strcmp(stdScope,'layer')
@@ -206,16 +249,21 @@ end
 if asinTanh
     th = 2*atan(tanh(th/2));                    % asin(tanh(z))
 end
+if ~isempty(keep)
+    th = keep.*th;                              % terminated blocks: zero angles
+end
 theta = [zeros(size(F,1),nZ,'like',F), th];
 end
 
-function idx = neighborIndex(nRows,nCols,nv,nh)
+function idx = neighborIndex(nRows,nCols,nv,nh,zeroPad)
 % Rows of the neighbor blocks (nv*nh*nB x 1 gpuArray): idx(b+nB*(k-1)) is
 % the block whose channels circshift(...,[0 vshift hshift]) brings to
 % block b, k running over vshift = fix(nv/2):-1:-fix(nv/2) and, inside,
-% hshift = fix(nh/2):-1:-fix(nh/2). Kept for the last frame sizes used.
+% hshift = fix(nh/2):-1:-fix(nh/2). With zeroPad, the neighbors beyond the
+% boundary are row nB+1 instead of the blocks of the opposite boundary.
+% Kept for the last frame sizes used.
 persistent keys vals
-key = [nRows nCols nv nh];
+key = [nRows nCols nv nh zeroPad];
 for i = 1:numel(keys)
     if isequal(keys{i},key) && existsOnGPU(vals{i})
         idx = vals{i};
@@ -229,7 +277,13 @@ k = 0;
 for vshift = fix(nv/2):-1:-fix(nv/2)
     for hshift = fix(nh/2):-1:-fix(nh/2)
         k = k + 1;
-        src = (mod(iv0 - vshift,nRows) + 1) + nRows*mod(ih0 - hshift,nCols);
+        iv = iv0 - vshift;
+        ih = ih0 - hshift;
+        src = (mod(iv,nRows) + 1) + nRows*mod(ih,nCols);
+        if zeroPad
+            src(iv < 0 | iv >= nRows,:) = nRows*nCols + 1;
+            src(:,ih < 0 | ih >= nCols) = nRows*nCols + 1;
+        end
         idx(:,k) = src(:);
     end
 end

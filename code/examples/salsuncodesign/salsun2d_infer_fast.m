@@ -18,7 +18,9 @@ function [y,sum1,sum2,muUsed,sigmaUsed] = salsun2d_infer_fast(x,params,mu,sigma)
 %   block and fuses the rotations into one GPU kernel), and through
 %   MATLAB Coder (MEX, matrix products by BLAS; give the stage targets as
 %   numbers, 1 for 'Difference' and 0 for 'Sum', so that the stages form
-%   a homogeneous structure array).
+%   a homogeneous structure array). Parameters with the boundary
+%   operation 'Termination' are taken on the GPU only (see
+%   salsun2d_infer_gpu).
 %
 %   With empty mu and sigma, each estimator standardizes with the
 %   statistics of its inputs over the frame itself (as salsun2d_infer
@@ -41,12 +43,13 @@ function [y,sum1,sum2,muUsed,sigmaUsed] = salsun2d_infer_fast(x,params,mu,sigma)
 %
 % http://msiplab.eng.niigata-u.ac.jp/
 %
-if isfield(params,'BoundaryOperation') && ~strcmp(params.BoundaryOperation,'Circular')
-    error('salsun2d_infer_fast:boundary','Only circular boundaries are supported (use salsun2d_infer)')
-end
 if coder.target('MATLAB') && isa(x,'gpuArray') && isequal(size(params.Cvh),[16 16])
     [y,sum1,sum2,muUsed,sigmaUsed] = salsun2d_infer_gpu(x,params,mu,sigma);
     return
+end
+if isfield(params,'BoundaryOperation') && ~strcmp(params.BoundaryOperation,'Circular')
+    error('salsun2d_infer_fast:boundary',['Only circular boundaries are supported on the CPU ' ...
+        '(use salsun2d_infer, or a gpuArray input with 4x4 blocks)'])
 end
 dec = params.Stride;
 nDec = size(params.Cvh,1);          % a constant size for code generation
