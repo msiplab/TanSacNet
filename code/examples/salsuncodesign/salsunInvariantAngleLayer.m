@@ -1,11 +1,12 @@
 classdef salsunInvariantAngleLayer < tansacnet.salsun.salsunConstantAngleLayer
-    %SALSUNINVARIANTANGLELAYER Learnable angles shared by every block (LSUN)
+    %SALSUNINVARIANTANGLELAYER Learnable angles shared by every block (LPPUFB)
     %
     %   The constant angle layer of fcn_createconstestimatorlgraph with one
     %   set of learnable angles for all blocks instead of one per block, so
-    %   that SA-LSUN with this estimator is the shift-invariant LSUN with
-    %   learned angles (the fixed-angle baseline of
-    %   evaluate_salsun2d_baselines). Used by salsun2d_invariant_estimator.
+    %   that the network with this estimator is a 2-D nonseparable
+    %   linear-phase paraunitary filter bank (LPPUFB, type-I NSOLT) with
+    %   learned angles (the shared-angle baseline of
+    %   evaluate_salsun2d_baselines), not an LSUN. Used by salsun2d_invariant_estimator.
     %
     % Requirements: MATLAB R2026b, Deep Learning Toolbox
     %
@@ -24,7 +25,7 @@ classdef salsunInvariantAngleLayer < tansacnet.salsun.salsunConstantAngleLayer
         function layer = salsunInvariantAngleLayer(varargin)
             layer = layer@tansacnet.salsun.salsunConstantAngleLayer(varargin{:});
             layer.Angles = zeros(layer.NumberOfAngles,1);
-            layer.Description = "LSUN shift-invariant angles #angles = " ...
+            layer.Description = "Angles shared by every block (LPPUFB) #angles = " ...
                 + (layer.NumberOfAngles+layer.NumberOfZeroPadAngles) ...
                 + " (learnable " + layer.NumberOfAngles ...
                 + ", zero-padded " + layer.NumberOfZeroPadAngles + ")";

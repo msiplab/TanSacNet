@@ -1,9 +1,11 @@
 function results = train_salsun2d_lsun(options)
-%TRAIN_SALSUN2D_LSUN Train the fixed-angle LSUN baseline (angles shared by every block)
+%TRAIN_SALSUN2D_LSUN Train the LPPUFB baseline with angles shared by every block
 %
-%   results = train_salsun2d_lsun() trains the shift-invariant LSUN, i.e.
-%   SA-LSUN with salsun2d_invariant_estimator (one set of learnable angles
-%   for all blocks), with train_salsun2d_variants on the same data, loss and
+%   results = train_salsun2d_lsun() trains the network of SA-LSUN with
+%   salsun2d_invariant_estimator (one set of learnable angles for all
+%   blocks), which is a 2-D nonseparable linear-phase paraunitary filter
+%   bank (LPPUFB, type-I NSOLT) and not an LSUN (an LSUN can change its
+%   angles with the position). It is trained with train_salsun2d_variants on the same data, loss and
 %   optimizer as the SA-LSUN estimators (frames 2-150, 300 x 300, 2 of the
 %   16 coefficients kept, mini-batch 8). The angles start at zero, which is
 %   the block DCT for the mask of 2 coefficients. The parameters are saved

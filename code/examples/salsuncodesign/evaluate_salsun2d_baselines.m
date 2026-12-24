@@ -1,5 +1,5 @@
 function T = evaluate_salsun2d_baselines(options)
-%EVALUATE_SALSUN2D_BASELINES Dimensionality reduction of SA-LSUN against block DCT and fixed-angle LSUN
+%EVALUATE_SALSUN2D_BASELINES Dimensionality reduction of SA-LSUN against block DCT and an LPPUFB with shared angles
 %
 %   T = evaluate_salsun2d_baselines() compares the reconstruction MSE of
 %   the trained SA-LSUN (ParamsFile, default the estimators of the U250
@@ -15,11 +15,13 @@ function T = evaluate_salsun2d_baselines(options)
 %     holds for the natural images below)
 %   - block DCT, the 2 largest coefficients of each block (a reference:
 %     the kept coefficients change from block to block)
-%   - LSUN with zero angles (equal to the fixed-coefficient DCT for this
-%     mask)
-%   - LSUN with constant angles: the circular mean over the blocks of the
-%     angles of the learned estimators on every tenth training image
-%   - LSUN with learned angles shared by every block (LsunFile, from
+%   - LPPUFB with zero angles (the SA-LSUN network with the same angles in
+%     every block is a 2-D nonseparable linear-phase paraunitary filter
+%     bank, type-I NSOLT, not an LSUN; with zero angles it equals the
+%     fixed-coefficient DCT for this mask)
+%   - LPPUFB with the circular mean over the blocks of the angles of the
+%     learned estimators on every tenth training image
+%   - LPPUFB with learned angles shared by every block (LsunFile, from
 %     train_salsun2d_lsun; skipped if empty or missing)
 %   - SA-LSUN, floating point, and its fixed-point model of the FPGA
 %     kernel (salsun2d_band_fixed_model, AngleBits)
@@ -47,14 +49,14 @@ function T = evaluate_salsun2d_baselines(options)
 %   T has one row per method with the MSE of each data set and the ratio
 %   to the fixed-point SA-LSUN; it is also saved to OutputFile if given.
 %
-%   Results (estimators of the U250 kernel, LSUN trained for 400 epochs):
+%   Results (estimators of the U250 kernel, LPPUFB trained for 400 epochs):
 %   wave data (Step 10, 15 frames per set), MSE x 1e-6 for frames
 %   551-700 / A / B: DCT fixed 417 / 748 / 472; DCT best per block 219 /
-%   458 / 245; LSUN zero angles 417 / 748 / 472; LSUN mean angles 565 / 979
-%   / 628; LSUN learned shared angles 270 / 523 / 317; SA-LSUN float 4.16 /
+%   458 / 245; LPPUFB zero angles 417 / 748 / 472; LPPUFB mean angles 565 / 979
+%   / 628; LPPUFB learned shared angles 270 / 523 / 317; SA-LSUN float 4.16 /
 %   10.3 / 5.18; SA-LSUN fixed-point 4.19 / 10.3 / 5.21. Natural images
 %   (the 16 default images), mean PSNR: DCT fixed 28.3 dB, DCT best per
-%   block 31.0 dB, LSUN mean angles 26.6 dB, LSUN learned shared angles
+%   block 31.0 dB, LPPUFB mean angles 26.6 dB, LPPUFB learned shared angles
 %   30.9 dB, SA-LSUN float 43.5 dB, fixed-point 43.4 dB.
 %
 % Requirements: MATLAB R2026b, Image Processing Toolbox (Data 'natural')
@@ -134,7 +136,7 @@ zone(order(1:nKeep)) = 1;
 fprintf('DCT keeps rows %s of Cvh; the SA-LSUN mask keeps channels %s\n', ...
     mat2str(find(zone)'),mat2str(find(P.Mask(:))'));
 
-%% LSUN with constant angles: zero, and the circular mean of the learned angles
+%% LPPUFB (angles shared by every block): zero, and the circular mean of the learned angles
 acc = {};
 for t = 1:10:size(uTr,3)
     [~,~,theta] = salsun2d_infer(uTr(:,:,t),P);
@@ -153,9 +155,9 @@ Pzero = sharedAngles(P,cellfun(@(a) zeros(size(a,1),1,'single'),acc,'UniformOutp
 methods = {
     "DCT, 2 fixed coefficients",            @(x) blockIdct(blockDct(double(x),Cvh,dec).*zone,Cvh,dec)
     "DCT, 2 largest per block (reference)", @(x) dctLargest(double(x),Cvh,dec,nKeep)
-    "LSUN, zero angles",                    @(x) salsun2d_infer(x,Pzero)
-    "LSUN, mean learned angles",            @(x) salsun2d_infer(x,Pmean)
-    "LSUN, learned shared angles",          []
+    "LPPUFB, zero angles",                  @(x) salsun2d_infer(x,Pzero)
+    "LPPUFB, mean learned angles",          @(x) salsun2d_infer(x,Pmean)
+    "LPPUFB, learned shared angles",        []
     "SA-LSUN, float",                       @(x) salsun2d_infer(x,P)
     "SA-LSUN, FPGA fixed-point",            @(x) salsun2d_infer(x,pQ,Quantizer=q,EstimatorTags=true)
     };
@@ -163,7 +165,7 @@ if ~isempty(options.LsunFile) && isfile(options.LsunFile)
     L = load(options.LsunFile,'params');
     methods{5,2} = @(x) salsun2d_infer(x,L.params);
 else
-    fprintf('No trained LSUN (%s): train it with train_salsun2d_lsun\n',options.LsunFile);
+    fprintf('No trained LPPUFB (%s): train it with train_salsun2d_lsun\n',options.LsunFile);
     methods(5,:) = [];
 end
 

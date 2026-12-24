@@ -43,8 +43,8 @@ train on GPU ──> params (.mat) ───────────────
 | `salsun2d_calibrate_formats.m`, `salsun2d_static_quantizer.m`, `evaluate_salsun2d_fixed_estimator.m` | Fixed-point formats from calibration frames, quantizer with fixed formats, and the evaluation of the estimators with fixed formats |
 | `salsun2d_check_band_mask.m` | Checks that the coefficient mask suits the band design (last stage reduced to 7 angles) |
 | `salsun2d_infer_klt.m` | SA-LSUN with local KLT rotations instead of the estimators, a naive training-free baseline for the study below (not a local block PCA; see there) |
-| `evaluate_salsun2d_baselines.m` | Dimensionality reduction of SA-LSUN against block DCT and fixed-angle LSUN with 2 of 16 coefficients kept, on wave data or natural images (see "Comparison with block DCT and fixed-angle LSUN") |
-| `train_salsun2d_lsun.m`, `salsun2d_invariant_estimator.m`, `salsunInvariantAngleLayer.m`, `salsun2d_extract_invariant.m` | Training of the fixed-angle LSUN baseline: SA-LSUN with one set of learned angles shared by every block |
+| `evaluate_salsun2d_baselines.m` | Dimensionality reduction of SA-LSUN against block DCT and an LPPUFB with shared angles with 2 of 16 coefficients kept, on wave data or natural images (see "Comparison with block DCT and an LPPUFB with shared angles") |
+| `train_salsun2d_lsun.m`, `salsun2d_invariant_estimator.m`, `salsunInvariantAngleLayer.m`, `salsun2d_extract_invariant.m` | Training of the shared-angle baseline: the SA-LSUN network with one set of learned angles shared by every block, which is a 2-D nonseparable LPPUFB (type-I NSOLT), not an LSUN |
 | `salsun2d_natural_data.m`, `train_salsun2d_natural.m` | Natural training images from a folder (gray, center crop, offset) and the training of the estimators of the U250 configuration on them |
 | `salsun2d_hls_layout.m` | Fixed configuration of the HLS version and offsets of each parameter in the packed vector |
 | `salsun2d_pack_params.m` | Packs the parameters into one single vector (489,085 values) and checks the configuration |
@@ -595,7 +595,7 @@ training-free parametric estimator is not viable, and the estimators
 were made cheaper by training smaller ones end to end. Whether refined
 training-free estimators could do better was not studied.
 
-## Comparison with block DCT and fixed-angle LSUN
+## Comparison with block DCT and an LPPUFB with shared angles
 
 The aim of SA-LSUN is dimensionality reduction, not coding: the synthesis
 uses the angles that the estimators compute from the input (161 per
@@ -607,23 +607,29 @@ kept dimensions, not of quality at equal rate.
 (`results/c_tanh_asin_r3w033_tR4_1600ep_seed0.mat`) with conventional
 transforms that keep the same 2 of the 16 coefficients of each block, on
 held-out data (15 frames each of frames 551-700 and of the independent
-simulations A and B of `evaluate_heldout_sweep`). The fixed-angle LSUN with
-learned angles is SA-LSUN with one set of angles shared by every block,
-trained by `train_salsun2d_lsun` on the same frames, loss and optimizer as
+simulations A and B of `evaluate_heldout_sweep`). The shared-angle
+baseline is the SA-LSUN network with one set of angles shared by every
+block. This is a 2-D nonseparable linear-phase paraunitary filter bank
+(LPPUFB, type-I NSOLT; every analysis atom of the two trained models is
+exactly symmetric or antisymmetric), not an LSUN, whose angles can change
+with the position. The three differ in how the angles are chosen: shared
+by every block (this LPPUFB), learned per position and fixed regardless
+of the input (LSUN), or estimated from the local state of the input
+(SA-LSUN). The LPPUFB with learned angles is trained by `train_salsun2d_lsun` on the same frames, loss and optimizer as
 the estimators (400 epochs; 200 epochs give the same MSE within 0.1%). MSE
 x 1e-6 (frames 551-700 / A / B):
 
 | method | MSE | error above the fixed-point SA-LSUN (MSE ratio in dB) |
 |---|---|---|
-| block DCT, 2 fixed coefficients (= LSUN with zero angles) | 417 / 748 / 472 | +20.0 / +18.6 / +19.6 dB |
+| block DCT, 2 fixed coefficients (= LPPUFB with zero angles) | 417 / 748 / 472 | +20.0 / +18.6 / +19.6 dB |
 | block DCT, 2 largest per block (kept coefficients vary by block; reference) | 219 / 458 / 245 | +17.2 / +16.5 / +16.7 dB |
-| LSUN, circular mean of the learned angles | 565 / 979 / 628 | +21.3 / +19.8 / +20.8 dB |
-| LSUN, learned shared angles | 270 / 523 / 317 | +18.1 / +17.0 / +17.8 dB |
+| LPPUFB, circular mean of the learned angles | 565 / 979 / 628 | +21.3 / +19.8 / +20.8 dB |
+| LPPUFB, learned shared angles | 270 / 523 / 317 | +18.1 / +17.0 / +17.8 dB |
 | SA-LSUN, floating point | 4.16 / 10.3 / 5.18 | -0.03 / -0.02 / -0.03 dB |
 | SA-LSUN, fixed-point model of the FPGA kernel | 4.19 / 10.3 / 5.21 | 0 |
 
 The mask keeps the DC and channel 9, which are the two DCT coefficients
-with the largest mean energy, so LSUN with zero angles is the block DCT.
+with the largest mean energy, so the LPPUFB with zero angles is the block DCT.
 Learning shared angles gains 1.6-1.9 dB over the DCT; the adaptive angles
 of SA-LSUN gain another 17-18 dB. Averaging the adaptive angles does not
 give useful fixed angles (worse than zero angles).
@@ -631,15 +637,15 @@ give useful fixed angles (worse than zero angles).
 Natural images (`Data='natural'`): 16 test images of MATLAB (cameraman,
 peppers, kobi, lighthouse, ...) in gray scale minus 0.5, the larger ones
 resized to 512 on the shorter side and cropped to 512 x 512; the
-estimators and the LSUN are those trained on the wave data. The two DCT
+estimators and the LPPUFB are those trained on the wave data. The two DCT
 coefficients with the largest energy are again the DC and channel 9.
 
 | method | mean MSE x 1e-4 | mean PSNR | error above the fixed-point SA-LSUN (mean and range over images) |
 |---|---|---|---|
 | block DCT, 2 fixed coefficients | 21.4 | 28.3 dB | +15.1 dB (+7.6 to +18.8) |
 | block DCT, 2 largest per block (reference) | 11.6 | 31.0 dB | +12.4 dB (+4.7 to +16.1) |
-| LSUN, circular mean of the learned angles | 30.8 | 26.6 dB | +16.8 dB (+10.0 to +20.9) |
-| LSUN, learned shared angles | 12.4 | 30.9 dB | +12.5 dB (+7.3 to +15.4) |
+| LPPUFB, circular mean of the learned angles | 30.8 | 26.6 dB | +16.8 dB (+10.0 to +20.9) |
+| LPPUFB, learned shared angles | 12.4 | 30.9 dB | +12.5 dB (+7.3 to +15.4) |
 | SA-LSUN, floating point | 0.587 | 43.5 dB | -0.12 dB (-0.5 to 0) |
 | SA-LSUN, fixed-point model of the FPGA kernel | 0.605 | 43.4 dB | 0 |
 
@@ -654,11 +660,11 @@ Estimators trained on natural images: `train_salsun2d_natural` trains the
 estimators of the U250 configuration (3 residual blocks, width 1/3, tanh,
 asin(tanh)) without distillation for 800 epochs on the 200 training images
 of BSDS500 (gray, center 300 x 300, minus 0.5; about 11 h on a Quadro RTX
-6000), and `train_salsun2d_lsun(TrainingData=...)` the fixed-angle LSUN on
+6000), and `train_salsun2d_lsun(TrainingData=...)` the LPPUFB with shared angles on
 the same images (400 epochs). Evaluated with `TrainingData` set to the
 same images, and with `NaturalFolder` set to the 200 test images of
 BSDS500, which were not used for training. Mean MSE of the fixed-point
-SA-LSUN, with the error of the LSUN with learned shared angles trained on
+SA-LSUN, with the error of the LPPUFB with learned shared angles trained on
 the same data in parentheses (MSE ratio in dB):
 
 | evaluation data | trained on wave data | trained on BSDS500 |
@@ -675,7 +681,7 @@ DCT with 2 fixed coefficients on average and at least 17 dB on every
 image. The error on the wave data does not grow either (less than half
 on simulation A); whether this comes from the training images or from
 training without distillation was not separated. The block DCT and the
-fixed-angle LSUN barely change. The fixed-point estimators lose 0.3 dB on
+LPPUFB with shared angles barely change. The fixed-point estimators lose 0.3 dB on
 natural images and 0.1-0.2 dB on the wave data.
 
 On the card (hw_d3, Full HD, 3 CUs) these weights replace the deployed

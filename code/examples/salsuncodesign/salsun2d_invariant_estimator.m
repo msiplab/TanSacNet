@@ -1,12 +1,14 @@
 function lgraph = salsun2d_invariant_estimator(lgraph,varargin)
-%SALSUN2D_INVARIANT_ESTIMATOR Estimator of angles shared by every block (LSUN)
+%SALSUN2D_INVARIANT_ESTIMATOR Estimator of angles shared by every block (LPPUFB)
 %
 %   lgraph = salsun2d_invariant_estimator(lgraph,...) is an estimator for
 %   EstimatorFunction of tansacnet.salsun.fcn_createsalsunlgraph2d (and
 %   train_salsun2d_variants) with the interface of
 %   tansacnet.salsun.fcn_createconstestimatorlgraph, but one set of
-%   learnable angles for all blocks (salsunInvariantAngleLayer): SA-LSUN
-%   with this estimator is the shift-invariant LSUN with learned angles.
+%   learnable angles for all blocks (salsunInvariantAngleLayer): the
+%   network with this estimator is a 2-D nonseparable linear-phase
+%   paraunitary filter bank (LPPUFB, type-I NSOLT) with learned angles,
+%   not an LSUN (an LSUN can change its angles with the position).
 %   Extract its parameters with EstimatorExtractor=@salsun2d_extract_invariant.
 %   See train_salsun2d_lsun.
 %
