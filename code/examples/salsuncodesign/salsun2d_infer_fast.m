@@ -13,7 +13,9 @@ function [y,sum1,sum2,muUsed,sigmaUsed] = salsun2d_infer_fast(x,params,mu,sigma)
 %   Givens rotations applied to the coefficient rows of all blocks at
 %   once), single precision, and the same exact shortcut of the last stage
 %   as the kernel (its first Pa-1 angles only; see salsun2d_hls_layout).
-%   It runs in MATLAB (multithreaded), on gpuArray inputs, and through
+%   It runs in MATLAB (multithreaded), on gpuArray inputs (4x4 blocks:
+%   through salsun2d_infer_gpu, which stores the coefficients block by
+%   block and fuses the rotations into one GPU kernel), and through
 %   MATLAB Coder (MEX, matrix products by BLAS; give the stage targets as
 %   numbers, 1 for 'Difference' and 0 for 'Sum', so that the stages form
 %   a homogeneous structure array).
@@ -41,6 +43,10 @@ function [y,sum1,sum2,muUsed,sigmaUsed] = salsun2d_infer_fast(x,params,mu,sigma)
 %
 if isfield(params,'BoundaryOperation') && ~strcmp(params.BoundaryOperation,'Circular')
     error('salsun2d_infer_fast:boundary','Only circular boundaries are supported (use salsun2d_infer)')
+end
+if coder.target('MATLAB') && isa(x,'gpuArray') && isequal(size(params.Cvh),[16 16])
+    [y,sum1,sum2,muUsed,sigmaUsed] = salsun2d_infer_gpu(x,params,mu,sigma);
+    return
 end
 dec = params.Stride;
 nDec = size(params.Cvh,1);          % a constant size for code generation
@@ -169,12 +175,19 @@ function [theta,s1,s2,ch,muCh,sgCh] = estimateAngles(Y,est,mu,sigma,measure,nRow
 % angles (after the zero-padded ones). With measure, the channels are
 % standardized with their own mean and standard deviation over the frame
 % (those of the features, which are circular shifts of the channels).
-if ~isfield(est,'ResBlocks') || (isfield(est,'Padding') && ~strcmp(est.Padding,'circular')) ...
-        || (isfield(est,'StdScope') && ~strcmp(est.StdScope,'image')) || any(arrayfun(@(r) isempty(r.Gamma),est.ResBlocks)) ...
-        || (isfield(est,'Activation') && ~strcmp(est.Activation,'gelu')) ...
-        || (isfield(est,'OutputMapping') && ~strcmp(est.OutputMapping,'linear'))
-    error('salsun2d_infer_fast:scope','Only the default estimator (image standardization, layer normalization, GELU, linear output) is supported (use salsun2d_infer)')
+stdScope = 'image';
+if isfield(est,'StdScope')
+    stdScope = est.StdScope;
 end
+if ~isfield(est,'ResBlocks') || (isfield(est,'Padding') && ~strcmp(est.Padding,'circular')) ...
+        || ~any(strcmp(stdScope,{'image','layer','none'})) ...
+        || (isfield(est,'Activation') && ~any(strcmp(est.Activation,{'gelu','tanh'}))) ...
+        || (isfield(est,'OutputMapping') && ~any(strcmp(est.OutputMapping,{'linear','asintanh'})))
+    error('salsun2d_infer_fast:scope',['Only estimators with circular padding, image or layer ' ...
+        'standardization (or none), GELU or tanh and a linear or asin(tanh) output are supported (use salsun2d_infer)'])
+end
+useTanh = isfield(est,'Activation') && strcmp(est.Activation,'tanh');
+asinTanh = isfield(est,'OutputMapping') && strcmp(est.OutputMapping,'asintanh');
 ch = est.Channels;
 nCh = numel(ch);
 nv = est.Neighbor(1);
@@ -190,7 +203,11 @@ else
     muCh = mu(ch);
     sgCh = sigma(ch);
 end
-Xs = (Xc - muCh)./sgCh;                         % standardized channels
+if strcmp(stdScope,'image')
+    Xs = (Xc - muCh)./sgCh;                     % standardized channels
+else
+    Xs = Xc;                                    % 'layer': normalized after extraction
+end
 X3 = reshape(Xs,nCh,nRows,nCols);
 F = zeros(nCh*nv*nh,nRows*nCols,'like',Y);
 iF = 0;
@@ -200,16 +217,30 @@ for vshift = fix(nv/2):-1:-fix(nv/2)
         iF = iF + nCh;
     end
 end
+if strcmp(stdScope,'layer')
+    % layer normalization of the state of every block
+    mL = mean(F,1);
+    vL = mean((F-mL).^2,1);
+    F = est.StdGamma.*((F-mL)./sqrt(vL+cast(est.Epsilon,'like',F))) + est.StdBeta;
+end
 if isfield(est,'Wp') && ~isempty(est.Wp)
     F = est.Wp*F + est.Bp;
 end
 for iRes = 1:numel(est.ResBlocks)
     r = est.ResBlocks(iRes);
-    m = mean(F,1);
-    v = mean((F-m).^2,1);
-    ln = r.Gamma.*((F-m)./sqrt(v+1e-5)) + r.Beta;
+    if isempty(r.Gamma)                         % no layer normalization
+        ln = F;
+    else
+        m = mean(F,1);
+        v = mean((F-m).^2,1);
+        ln = r.Gamma.*((F-m)./sqrt(v+1e-5)) + r.Beta;
+    end
     z1 = r.W1*ln + r.B1;
-    a = 0.5*z1.*(1+tanh(sqrt(2/pi)*(z1+0.044715*z1.^3)));
+    if useTanh
+        a = tanh(z1);
+    else
+        a = 0.5*z1.*(1+tanh(sqrt(2/pi)*(z1+0.044715*z1.^3)));
+    end
     F = F + r.W2*a + r.B2;
 end
 nZ = est.NumberOfZeroPadAngles;
@@ -218,5 +249,9 @@ if nUsed > 0
 else
     th = est.Wo*F + est.Bo;
 end
+if asinTanh
+    th = 2*atan(tanh(th/2));                    % asin(tanh(z))
+end
 theta = [zeros(nZ,size(F,2),'like',F); th];
 end
+
