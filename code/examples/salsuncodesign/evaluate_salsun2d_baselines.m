@@ -23,6 +23,10 @@ function T = evaluate_salsun2d_baselines(options)
 %     learned estimators on every tenth training image
 %   - LPPUFB with learned angles shared by every block (LsunFile, from
 %     train_salsun2d_lsun; skipped if empty or missing)
+%   - LSUN: angles learned for each block position, fixed regardless of
+%     the input (LsunPositionFile, from train_salsun2d_lsun with Angles
+%     'position'; skipped if empty or missing, or if the frames of the
+%     data do not have the block grid it was trained for, e.g. 300 x 300)
 %   - SA-LSUN, floating point, and its fixed-point model of the FPGA
 %     kernel (salsun2d_band_fixed_model, AngleBits)
 %
@@ -36,7 +40,10 @@ function T = evaluate_salsun2d_baselines(options)
 %   cropped to the central 512 x 512, the others cropped to multiples of 4.
 %   With NaturalFolder (e.g. the test images of BSDS500), all the images of
 %   that folder are used instead of NaturalImages, with the same
-%   preparation. One column of T per image; the summary gives the mean
+%   preparation. NaturalCrop (e.g. [300 300], default [] for none) then
+%   crops every image to its center of that size, so that the LSUN with
+%   angles per position applies; smaller images are left out. One column
+%   of T per image; the summary gives the mean
 %   MSE, the mean PSNR (peak 1) and the mean of the per-image differences
 %   in dB.
 %
@@ -77,6 +84,8 @@ arguments
         'c_tanh_asin_r3w033_tR4_1600ep_seed0.mat')
     options.LsunFile = fullfile(fileparts(mfilename('fullpath')),'results', ...
         'lsun_invariant_400ep','none.mat')
+    options.LsunPositionFile = fullfile(fileparts(mfilename('fullpath')),'results', ...
+        'lsun_position_400ep','none.mat')
     options.Data {mustBeMember(options.Data,{'wave','natural'})} = 'wave'
     options.Step (1,1) double {mustBeInteger,mustBePositive} = 10
     options.NaturalImages cell = {'cameraman.tif','peppers.png','rice.png','office_1.jpg', ...
@@ -84,6 +93,7 @@ arguments
         'sherlock.jpg','fabric.png','liftingbody.png','westconcordaerial.png', ...
         'street1.jpg','wagon.jpg','pears.png'}
     options.NaturalFolder {mustBeTextScalar} = ''
+    options.NaturalCrop double = []
     options.Offset (1,1) double = 0.5
     options.TrainingData {mustBeNumeric} = []
     options.AngleBits (1,1) double {mustBeInteger,mustBePositive} = 10
@@ -119,6 +129,15 @@ else
         images = sort(fullfile({files.folder},{files.name}));
     end
     sets = cellfun(@(f) naturalImage(f,options.Offset),images,'UniformOutput',false);
+    if ~isempty(options.NaturalCrop)
+        n = options.NaturalCrop;
+        fits = cellfun(@(u) all(size(u,[1 2]) >= n),sets);
+        if any(~fits)
+            fprintf('Left out (smaller than %d x %d): %s\n',n(1),n(2),strjoin(string(images(~fits)),', '));
+        end
+        images = images(fits);
+        sets = cellfun(@(u) centerCrop(u,n),sets(fits),'UniformOutput',false);
+    end
     [~,base] = cellfun(@fileparts,images,'UniformOutput',false);
     setNames = string(matlab.lang.makeUniqueStrings(matlab.lang.makeValidName(base)));
 end
@@ -158,6 +177,7 @@ methods = {
     "LPPUFB, zero angles",                  @(x) salsun2d_infer(x,Pzero)
     "LPPUFB, mean learned angles",          @(x) salsun2d_infer(x,Pmean)
     "LPPUFB, learned shared angles",        []
+    "LSUN, learned angles per position",    []
     "SA-LSUN, float",                       @(x) salsun2d_infer(x,P)
     "SA-LSUN, FPGA fixed-point",            @(x) salsun2d_infer(x,pQ,Quantizer=q,EstimatorTags=true)
     };
@@ -166,8 +186,22 @@ if ~isempty(options.LsunFile) && isfile(options.LsunFile)
     methods{5,2} = @(x) salsun2d_infer(x,L.params);
 else
     fprintf('No trained LPPUFB (%s): train it with train_salsun2d_lsun\n',options.LsunFile);
-    methods(5,:) = [];
 end
+if ~isempty(options.LsunPositionFile) && isfile(options.LsunPositionFile)
+    LP = load(options.LsunPositionFile,'params');
+    nTrained = size(LP.params.V0.Estimator.Angles,2);
+    nData = cellfun(@(u) size(u,1)*size(u,2)/prod(dec),sets);
+    if all(nData == nTrained)
+        methods{6,2} = @(x) salsun2d_infer(x,LP.params);
+    else
+        fprintf('LSUN with angles per position left out: trained for %d blocks, the data have %s\n', ...
+            nTrained,mat2str(unique(nData)));
+    end
+else
+    fprintf('No trained LSUN (%s): train it with train_salsun2d_lsun(Angles=''position'')\n', ...
+        options.LsunPositionFile);
+end
+methods(cellfun(@isempty,methods(:,2)),:) = [];
 
 M = zeros(size(methods,1),numel(sets));
 for j = 1:numel(sets)
@@ -217,6 +251,12 @@ end
 r0 = floor((size(u,1)-n(1))/2);
 c0 = floor((size(u,2)-n(2))/2);
 u = single(u(r0+(1:n(1)),c0+(1:n(2))) - offset);
+end
+
+function u = centerCrop(u,n)
+r0 = floor((size(u,1)-n(1))/2);
+c0 = floor((size(u,2)-n(2))/2);
+u = u(r0+(1:n(1)),c0+(1:n(2)),:);
 end
 
 function P = sharedAngles(P,angles)

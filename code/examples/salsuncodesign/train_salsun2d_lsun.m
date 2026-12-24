@@ -1,5 +1,5 @@
 function results = train_salsun2d_lsun(options)
-%TRAIN_SALSUN2D_LSUN Train the LPPUFB baseline with angles shared by every block
+%TRAIN_SALSUN2D_LSUN Train the LPPUFB (shared angles) or LSUN (angles per position) baseline
 %
 %   results = train_salsun2d_lsun() trains the network of SA-LSUN with
 %   salsun2d_invariant_estimator (one set of learnable angles for all
@@ -12,7 +12,17 @@ function results = train_salsun2d_lsun(options)
 %   to OutputDir/none.mat and evaluated by evaluate_salsun2d_baselines
 %   (LsunFile).
 %
-%   Options: MaxEpochs (400), OutputDir (results/lsun_invariant_<epochs>ep),
+%   results = train_salsun2d_lsun(Angles='position') trains the LSUN
+%   instead: the estimators are fcn_createconstestimatorlgraph, so every
+%   block has its own learned angles, fixed regardless of the input. The
+%   angles then belong to the block positions of the 300 x 300 training
+%   frames (75 x 75 blocks) and apply to frames of that size only. Its
+%   parameters (estimators of Type 'constant') are saved to
+%   OutputDir/none.mat and evaluated by evaluate_salsun2d_baselines
+%   (LsunPositionFile).
+%
+%   Options: Angles ('shared' or 'position'), MaxEpochs (400), OutputDir
+%   (results/lsun_invariant_<epochs>ep, or results/lsun_position_<epochs>ep),
 %   Seed (0), TrainingData (default [], the wave data; e.g.
 %   salsun2d_natural_data for natural images). Requires a GPU for
 %   practical training times (about 23 s per epoch on a Quadro RTX 6000;
@@ -32,6 +42,7 @@ function results = train_salsun2d_lsun(options)
 % http://msiplab.eng.niigata-u.ac.jp/
 %
 arguments
+    options.Angles {mustBeMember(options.Angles,{'shared','position'})} = 'shared'
     options.MaxEpochs (1,1) double {mustBeInteger,mustBePositive} = 400
     options.OutputDir = ''
     options.Seed (1,1) double = 0
@@ -41,11 +52,19 @@ here = fileparts(mfilename('fullpath'));
 addpath(here,fullfile(here,'..','..'),fullfile(here,'..','salsun'));
 outputDir = options.OutputDir;
 if isempty(outputDir)
-    outputDir = fullfile(here,'results',sprintf('lsun_invariant_%dep',options.MaxEpochs));
+    if strcmp(options.Angles,'shared')
+        outputDir = fullfile(here,'results',sprintf('lsun_invariant_%dep',options.MaxEpochs));
+    else
+        outputDir = fullfile(here,'results',sprintf('lsun_position_%dep',options.MaxEpochs));
+    end
 end
-results = train_salsun2d_variants(Variants={'none'},MaxEpochs=options.MaxEpochs, ...
+if strcmp(options.Angles,'shared')
+    estimator = {'EstimatorFunction',@salsun2d_invariant_estimator, ...
+        'EstimatorExtractor',@salsun2d_extract_invariant};
+else
+    estimator = {'EstimatorFunction',@tansacnet.salsun.fcn_createconstestimatorlgraph};
+end
+results = train_salsun2d_variants(estimator{:},Variants={'none'},MaxEpochs=options.MaxEpochs, ...
     MiniBatchSize=8,NumCoefs=2,Crop=[300 300],NumFrames=149,OutputDir=outputDir, ...
-    Seed=options.Seed,StatsModes={'image'},TrainingData=options.TrainingData, ...
-    EstimatorFunction=@salsun2d_invariant_estimator, ...
-    EstimatorExtractor=@salsun2d_extract_invariant);
+    Seed=options.Seed,StatsModes={'image'},TrainingData=options.TrainingData);
 end
