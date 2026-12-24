@@ -51,6 +51,20 @@ function results = train_salsun2d_variants(options)
 %   parameters for salsun2d_infer. The default estimator receives
 %   EstimatorOptions after the options above.
 %
+%   Validation: ValidationFrames (default [], none) lists the training
+%   frames to hold out, as indices into the training frames (1 is the
+%   first of them; the images of TrainingData). The network is not trained
+%   on them; its loss on them is measured before the training and after
+%   every epoch, and the parameters with the smallest validation loss are
+%   kept (early stopping by the best epoch, over the full schedule). The
+%   history is saved as validation (Frames, Loss with epoch 0 first,
+%   BestEpoch, Mse), and mse is that of the remaining training frames.
+%
+%   InitialAnglesFile (default '', the default initialization) starts an
+%   estimator with one set of angles per block (fcn_createconstestimatorlgraph)
+%   from the shared angles of a results .mat trained with
+%   salsun2d_invariant_estimator, the same for every block.
+%
 %   Distillation: TeacherFile (a results .mat with params of a trained
 %   network, default '' for none) adds DistillWeight times the mean
 %   squared angle difference 4*sin^2((theta - thetaTeacher)/2) of the five
@@ -105,6 +119,8 @@ arguments
     options.EstimatorOptions cell = {}
     options.EstimatorExtractor = []
     options.TrainingData {mustBeNumeric} = []
+    options.ValidationFrames (1,:) double {mustBeInteger,mustBePositive} = []
+    options.InitialAnglesFile {mustBeTextScalar} = ''
 end
 here = fileparts(mfilename('fullpath'));
 addpath(here,fullfile(here,'..','..'),fullfile(here,'..','salsun'));
@@ -132,9 +148,16 @@ else
     options.TrainingData = size(options.TrainingData);   % saved with the results: the size only
 end
 fprintf('Data: %d x %d, frames %d..%d, GPU: %d\n',szy,szx,frames(1),frames(end),canUseGPU);
+assert(all(options.ValidationFrames <= numel(frames)),'train_salsun2d_variants:validation', ...
+    'ValidationFrames must be indices into the %d training frames.',numel(frames))
+framesVal = frames(unique(options.ValidationFrames));
+framesTrn = setdiff(frames,framesVal);
+if ~isempty(framesVal)
+    fprintf('Validation on %d of the %d frames, training on %d\n',numel(framesVal),numel(frames),numel(framesTrn));
+end
 
 results = struct('Variant',{},'Loss',{},'Mse',{},'MseDlnetwork',{},'MaxDiffDlnetwork',{}, ...
-    'Floor',{},'TrainingTime',{});
+    'Floor',{},'TrainingTime',{},'Validation',{});
 for iVariant = 1:numel(options.Variants)
     variant = options.Variants{iVariant};
     fprintf('\n==== variant: base field %s\n',variant);
@@ -143,13 +166,18 @@ for iVariant = 1:numel(options.Variants)
     %% Training (as in main_salsun2d.m)
     teacher = {};
     if ~isempty(options.TeacherFile)
-        teacher = teacherAngles(uf(:,:,frames),options.TeacherFile);
+        teacher = teacherAngles(uf(:,:,framesTrn),options.TeacherFile);
     end
     rng(options.Seed)
     tic
-    [trainnet,loss] = trainAnalyzer(uf(:,:,frames),coefMask,options,teacher);
+    [trainnet,loss,validation] = trainAnalyzer(uf(:,:,framesTrn),uf(:,:,framesVal),coefMask,options,teacher);
     trainingTime = toc;
     fprintf('training time %.0f s, final loss %.4g\n',trainingTime,loss(end));
+    validation.Frames = framesVal;
+    if ~isempty(framesVal)
+        fprintf('best validation loss %.4g at epoch %d (before the training %.4g, last epoch %.4g)\n', ...
+            min(validation.Loss),validation.BestEpoch,validation.Loss(1),validation.Loss(end));
+    end
 
     %% Reconstruction network on the CPU, parameters for the reference and the FPGA
     reconnet = reconstructionNetwork(trainnet,[szy szx],coefMask,options);
@@ -168,8 +196,12 @@ for iVariant = 1:numel(options.Variants)
         mode = statsModes{iMode};
         y = salsun2d_infer_sequence(u,params,BaseField=variant,Rho=options.Rho, ...
             Scope=options.Scope,Statistics=mode,StatsRho=options.StatsRho);
-        mse.(mode) = mean((u(:,:,frames) - y(:,:,frames)).^2,'all');
+        mse.(mode) = mean((u(:,:,framesTrn) - y(:,:,framesTrn)).^2,'all');
         fprintf('  statistics %-8s  MSE %.4g\n',mode,mse.(mode));
+        if ~isempty(framesVal)
+            validation.Mse.(mode) = mean((u(:,:,framesVal) - y(:,:,framesVal)).^2,'all');
+            fprintf('  statistics %-8s  MSE %.4g on the validation frames\n',mode,validation.Mse.(mode));
+        end
     end
 
     % Sanity check against the dlnetwork itself (image statistics), 3 frames
@@ -199,7 +231,8 @@ for iVariant = 1:numel(options.Variants)
     results(iVariant).MaxDiffDlnetwork = maxDiff;
     results(iVariant).Floor = floorLevels;
     results(iVariant).TrainingTime = trainingTime;
-    save(fullfile(options.OutputDir,[variant '.mat']),'params','w','loss','mse','floorLevels','options');
+    results(iVariant).Validation = validation;
+    save(fullfile(options.OutputDir,[variant '.mat']),'params','w','loss','mse','validation','floorLevels','options');
 end
 save(fullfile(options.OutputDir,'results.mat'),'results','options');
 
@@ -218,7 +251,7 @@ end
 end
 
 %% Training of the analyzer with the coefficient mask (main_salsun2d.m)
-function [trainnet,lossHistory] = trainAnalyzer(data,coefMask,options,teacher)
+function [trainnet,lossHistory,validation] = trainAnalyzer(data,dataVal,coefMask,options,teacher)
 import tansacnet.salsun.* tansacnet.lsun.*
 [szy,szx,szt] = size(data);
 nChsTotal = numel(coefMask);
@@ -242,14 +275,15 @@ dlX0 = next(mbq);
 trainnet = dlnetwork(trainlgraph,dlX0);
 assert(trainnet.Initialized)
 reset(mbq);
+if ~isempty(options.InitialAnglesFile)
+    trainnet = setSharedAngles(trainnet,options.InitialAnglesFile);
+    fprintf('  initial angles from %s\n',options.InitialAnglesFile);
+end
 distill = ~isempty(teacher);
 if distill
     % Angle outputs of the five estimators in the order of the stages
     names = {trainnet.Layers.Name};
-    thetaNames = names(endsWith(names,'Theta'));
-    order = [find(contains(thetaNames,'V0_')), find(contains(thetaNames,'Vh1')), ...
-        find(contains(thetaNames,'Vh2')), find(contains(thetaNames,'Vv1')), find(contains(thetaNames,'Vv2'))];
-    thetaNames = thetaNames(order);
+    thetaNames = estimatorNames(trainnet);
     % with the boundary operation 'Termination': the angles after the
     % termination, which the rotations take (and salsun2d_infer returns)
     for k = 1:numel(thetaNames)
@@ -274,6 +308,14 @@ initialLearnRate = 1e-3; finalLearnRate = 1e-5;
 avgGrad = []; avgSqGrad = [];
 iteration = 0;
 lossHistory = zeros(numIterations,1);
+validation = struct('Loss',[],'BestEpoch',[]);
+validate = ~isempty(dataVal);
+if validate
+    validation.Loss = zeros(options.MaxEpochs+1,1);     % epoch 0 first
+    validation.Loss(1) = validationLoss(trainnet,dataVal,mbsize);
+    validation.BestEpoch = 0;
+    bestLearnables = trainnet.Learnables;
+end
 tEpoch = tic;
 for epoch = 1:options.MaxEpochs
     shuffle(mbq);
@@ -294,6 +336,13 @@ for epoch = 1:options.MaxEpochs
             avgGrad,avgSqGrad,iteration,learnRate,B1,B2,ep);
         lossHistory(iteration) = loss;
     end
+    if validate
+        validation.Loss(epoch+1) = validationLoss(trainnet,dataVal,mbsize);
+        if validation.Loss(epoch+1) < min(validation.Loss(1:epoch))
+            validation.BestEpoch = epoch;
+            bestLearnables = trainnet.Learnables;
+        end
+    end
     if epoch == 1 || mod(epoch,10) == 0 || epoch == options.MaxEpochs
         if distill
             fprintf('  epoch %3d/%d  loss %.4g  rms angle difference to the teacher %.3f rad  (%.1f s/epoch)\n', ...
@@ -301,8 +350,57 @@ for epoch = 1:options.MaxEpochs
         else
             fprintf('  epoch %3d/%d  loss %.4g  (%.1f s/epoch)\n',epoch,options.MaxEpochs,loss,toc(tEpoch)/epoch);
         end
+        if validate
+            fprintf('             validation loss %.4g, best %.4g at epoch %d\n', ...
+                validation.Loss(epoch+1),min(validation.Loss(1:epoch+1)),validation.BestEpoch);
+        end
     end
 end
+if validate
+    trainnet.Learnables = bestLearnables;
+end
+end
+
+function loss = validationLoss(dlnet,data,mbsize)
+% Energy compaction loss of modelGradients on all the frames of data
+nT = size(data,3);
+loss = 0;
+for t = 1:mbsize:nT
+    X = reshape(data(:,:,t:min(t+mbsize-1,nT)),size(data,1),size(data,2),1,[]);
+    if canUseGPU
+        X = gpuArray(X);
+    end
+    Y = extractdata(predict(dlnet,dlarray(X,'SSCB')));
+    loss = loss + gather(sum(double(X).^2,'all') - sum(double(Y).^2,'all'));
+end
+loss = loss/nT;
+end
+
+function thetaNames = estimatorNames(dlnet)
+% Angle outputs of the five estimators in the order of the stages
+names = {dlnet.Layers.Name};
+thetaNames = names(endsWith(names,'Theta'));
+order = [find(contains(thetaNames,'V0_')), find(contains(thetaNames,'Vh1')), ...
+    find(contains(thetaNames,'Vh2')), find(contains(thetaNames,'Vv1')), find(contains(thetaNames,'Vv2'))];
+thetaNames = thetaNames(order);
+end
+
+function dlnet = setSharedAngles(dlnet,file)
+% Angles of every block from the shared angles of a trained LPPUFB
+R = load(file,'params');
+ests = [{R.params.V0.Estimator}, arrayfun(@(s) s.Estimator,R.params.Stages(:).','UniformOutput',false)];
+names = estimatorNames(dlnet);
+tbl = dlnet.Learnables;
+assert(numel(names) == numel(ests) && height(tbl) == numel(ests) && all(tbl.Parameter == "Angles") ...
+    && all(cellfun(@(e) strcmp(e.Type,'invariant'),ests)),'train_salsun2d_variants:initialAngles', ...
+    'InitialAnglesFile needs an estimator with angles per block and a file of salsun2d_invariant_estimator.')
+for k = 1:numel(ests)
+    i = find(tbl.Layer == string(names{k}));
+    a = ests{k}.Angles(ests{k}.NumberOfZeroPadAngles+1:end);
+    v = tbl.Value{i};
+    tbl.Value{i} = dlarray(repmat(cast(a(:),'like',extractdata(v)),1,size(v,2)));
+end
+dlnet.Learnables = tbl;
 end
 
 function [gradients,loss,angleErr] = modelGradientsDistill(dlnet,dlX,outNames,thT,lambda)

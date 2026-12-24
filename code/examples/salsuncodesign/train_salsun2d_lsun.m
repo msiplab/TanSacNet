@@ -22,7 +22,14 @@ function results = train_salsun2d_lsun(options)
 %   (LsunPositionFile).
 %
 %   Options: Angles ('shared' or 'position'), MaxEpochs (400), OutputDir
-%   (results/lsun_invariant_<epochs>ep, or results/lsun_position_<epochs>ep),
+%   (results/lsun_invariant_<epochs>ep, or results/lsun_position_<epochs>ep;
+%   with the boundary operation 'Termination' ending in _termination),
+%   BoundaryOperation ('Circular', default, or 'Termination'),
+%   ValidationFrames (default []: indices of the training frames held out
+%   to keep the parameters of the best epoch) and InitialAnglesFile
+%   (default '': start from zero angles; for 'position' a none.mat of
+%   'shared', to start every block from its angles), see
+%   train_salsun2d_variants,
 %   Seed (0), TrainingData (default [], the wave data; e.g.
 %   salsun2d_natural_data for natural images). Requires a GPU for
 %   practical training times (about 23 s per epoch on a Quadro RTX 6000;
@@ -47,6 +54,9 @@ arguments
     options.OutputDir = ''
     options.Seed (1,1) double = 0
     options.TrainingData {mustBeNumeric} = []
+    options.BoundaryOperation {mustBeMember(options.BoundaryOperation,{'Circular','Termination'})} = 'Circular'
+    options.ValidationFrames (1,:) double {mustBeInteger,mustBePositive} = []
+    options.InitialAnglesFile {mustBeTextScalar} = ''
 end
 here = fileparts(mfilename('fullpath'));
 addpath(here,fullfile(here,'..','..'),fullfile(here,'..','salsun'));
@@ -57,6 +67,9 @@ if isempty(outputDir)
     else
         outputDir = fullfile(here,'results',sprintf('lsun_position_%dep',options.MaxEpochs));
     end
+    if strcmp(options.BoundaryOperation,'Termination')
+        outputDir = [outputDir '_termination'];
+    end
 end
 if strcmp(options.Angles,'shared')
     estimator = {'EstimatorFunction',@salsun2d_invariant_estimator, ...
@@ -66,5 +79,7 @@ else
 end
 results = train_salsun2d_variants(estimator{:},Variants={'none'},MaxEpochs=options.MaxEpochs, ...
     MiniBatchSize=8,NumCoefs=2,Crop=[300 300],NumFrames=149,OutputDir=outputDir, ...
-    Seed=options.Seed,StatsModes={'image'},TrainingData=options.TrainingData);
+    Seed=options.Seed,StatsModes={'image'},TrainingData=options.TrainingData, ...
+    BoundaryOperation=options.BoundaryOperation,ValidationFrames=options.ValidationFrames, ...
+    InitialAnglesFile=options.InitialAnglesFile);
 end

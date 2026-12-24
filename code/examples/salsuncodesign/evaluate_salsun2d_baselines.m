@@ -29,6 +29,8 @@ function T = evaluate_salsun2d_baselines(options)
 %     data do not have the block grid it was trained for, e.g. 300 x 300)
 %   - SA-LSUN, floating point, and its fixed-point model of the FPGA
 %     kernel (salsun2d_band_fixed_model, AngleBits)
+%   The learned LPPUFB and LSUN are left out if their boundary operation
+%   ('Circular' or 'Termination') is not that of the SA-LSUN.
 %
 %   Data 'wave' (default): held-out wave data, frames 551-700 of the
 %   training simulation and the independent simulations A and B of
@@ -163,7 +165,12 @@ for t = 1:10:size(uTr,3)
         acc = cellfun(@(a) zeros(size(a,1),1),theta,'UniformOutput',false);
     end
     for k = 1:numel(theta)
-        acc{k} = acc{k} + sum(exp(1i*double(theta{k})),2);
+        th = double(theta{k});
+        if k > 1 && isfield(P.Stages,'Termination') && ~isempty(P.Stages(k-1).Termination)
+            % the angles of the terminated blocks are fixed to zero
+            th = th(:,~terminatedBlocks(size(uTr,[1 2])./dec,P.Stages(k-1).Termination));
+        end
+        acc{k} = acc{k} + sum(exp(1i*th),2);
     end
 end
 Pmean = sharedAngles(P,cellfun(@(a) single(angle(a)),acc,'UniformOutput',false));
@@ -183,7 +190,12 @@ methods = {
     };
 if ~isempty(options.LsunFile) && isfile(options.LsunFile)
     L = load(options.LsunFile,'params');
-    methods{5,2} = @(x) salsun2d_infer(x,L.params);
+    if strcmp(boundary(L.params),boundary(P))
+        methods{5,2} = @(x) salsun2d_infer(x,L.params);
+    else
+        fprintf('Trained LPPUFB left out: its boundary operation is %s, that of the SA-LSUN %s\n', ...
+            boundary(L.params),boundary(P));
+    end
 else
     fprintf('No trained LPPUFB (%s): train it with train_salsun2d_lsun\n',options.LsunFile);
 end
@@ -191,7 +203,10 @@ if ~isempty(options.LsunPositionFile) && isfile(options.LsunPositionFile)
     LP = load(options.LsunPositionFile,'params');
     nTrained = size(LP.params.V0.Estimator.Angles,2);
     nData = cellfun(@(u) size(u,1)*size(u,2)/prod(dec),sets);
-    if all(nData == nTrained)
+    if ~strcmp(boundary(LP.params),boundary(P))
+        fprintf('LSUN with angles per position left out: its boundary operation is %s, that of the SA-LSUN %s\n', ...
+            boundary(LP.params),boundary(P));
+    elseif all(nData == nTrained)
         methods{6,2} = @(x) salsun2d_infer(x,LP.params);
     else
         fprintf('LSUN with angles per position left out: trained for %d blocks, the data have %s\n', ...
@@ -257,6 +272,26 @@ function u = centerCrop(u,n)
 r0 = floor((size(u,1)-n(1))/2);
 c0 = floor((size(u,2)-n(2))/2);
 u = u(r0+(1:n(1)),c0+(1:n(2)),:);
+end
+
+function b = boundary(P)
+b = 'Circular';
+if isfield(P,'BoundaryOperation')
+    b = char(P.BoundaryOperation);
+end
+end
+
+function tf = terminatedBlocks(nBlk,direction)
+% blocks that receive the coefficients of the opposite boundary (as in
+% salsun2d_infer), in column-major order
+tf = false(nBlk);
+switch direction
+    case 'Right', tf(:,1) = true;
+    case 'Left',  tf(:,end) = true;
+    case 'Down',  tf(1,:) = true;
+    case 'Up',    tf(end,:) = true;
+end
+tf = tf(:);
 end
 
 function P = sharedAngles(P,angles)
