@@ -71,6 +71,16 @@ function T = evaluate_salsun2d_baselines(options)
 %   block 31.0 dB, LPPUFB mean angles 26.6 dB, LPPUFB learned shared angles
 %   30.9 dB, SA-LSUN float 43.5 dB, fixed-point 43.4 dB.
 %
+%   Results with 'Termination' (all methods trained again with validation
+%   frames, see README.md): trained on wave data, wave data as above: LPPUFB
+%   learned shared angles 270 / 525 / 318; LSUN 298 / 610 / 352; SA-LSUN
+%   float 5.26 / 12.0 / 6.20; fixed-point 5.29 / 12.1 / 6.23. Trained on
+%   BSDS500, its 200 test images (NaturalCrop [300 300]), mean PSNR: DCT
+%   fixed 24.74 dB, LPPUFB learned shared angles 26.42 dB, LSUN 26.42 dB (no
+%   epoch improved on its initial angles, those of the LPPUFB), SA-LSUN
+%   float 46.88 dB, fixed-point 46.09 dB, or 46.83 dB with InputScaleBits=4
+%   and WeightFractionBits=15.
+%
 % Requirements: MATLAB R2026b, Image Processing Toolbox (Data 'natural')
 %
 % Copyright (c) 2026, Shogo MURAMATSU

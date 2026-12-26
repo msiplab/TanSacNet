@@ -43,7 +43,7 @@ train on GPU ──> params (.mat) ───────────────
 | `salsun2d_calibrate_formats.m`, `salsun2d_static_quantizer.m`, `evaluate_salsun2d_fixed_estimator.m` | Fixed-point formats from calibration frames, quantizer with fixed formats, and the evaluation of the estimators with fixed formats |
 | `salsun2d_check_band_mask.m` | Checks that the coefficient mask suits the band design (last stage reduced to 7 angles) |
 | `salsun2d_infer_klt.m` | SA-LSUN with local KLT rotations instead of the estimators, a naive training-free baseline for the study below (not a local block PCA; see there) |
-| `evaluate_salsun2d_baselines.m` | Dimensionality reduction of SA-LSUN against block DCT and an LPPUFB with shared angles with 2 of 16 coefficients kept, on wave data or natural images (see "Comparison with block DCT and an LPPUFB with shared angles") |
+| `evaluate_salsun2d_baselines.m` | Dimensionality reduction of SA-LSUN against block DCT, an LPPUFB with shared angles and an LSUN with angles per position, with 2 of 16 coefficients kept, on wave data or natural images (see "Comparison with block DCT and an LPPUFB with shared angles") |
 | `train_salsun2d_lsun.m`, `salsun2d_invariant_estimator.m`, `salsunInvariantAngleLayer.m`, `salsun2d_extract_invariant.m` | Training of the shared-angle baseline: the SA-LSUN network with one set of learned angles shared by every block, which is a 2-D nonseparable LPPUFB (type-I NSOLT), not an LSUN |
 | `salsun2d_natural_data.m`, `train_salsun2d_natural.m` | Natural training images from a folder (gray, center crop, offset) and the training of the estimators of the U250 configuration on them |
 | `salsun2d_hls_layout.m` | Fixed configuration of the HLS version and offsets of each parameter in the packed vector |
@@ -697,6 +697,70 @@ center crop, minus 0.5) the mean MSE drops from 1.97e-5 to 3.33e-6
 s/frame). On the 3 wave frames used for the speed measurements the MSE
 grows from 3.669e-6 to 4.354e-6 (0.74 dB), unlike the 300 x 300 held-out
 data above: on wave data the better weights depend on the data.
+
+### With boundary termination, and with an LSUN
+
+The results above are for circular boundaries, those of the U250 kernel.
+Here the LPPUFB, the LSUN and the SA-LSUN are trained again with
+`BoundaryOperation='Termination'`, under the same conditions: the same
+training images, and the parameters of the epoch with the smallest loss
+on held-out training images (`ValidationFrames`; wave frames 136-150 of
+the training simulation, i.e. 135:149 of the 149 training frames, and
+every tenth of the 200 BSDS500 training images). The LSUN
+(`train_salsun2d_lsun(Angles='position')`, about 906,000 angles) starts
+from the angles of the trained LPPUFB (`InitialAnglesFile`). The SA-LSUN
+for wave data is trained by distillation in three steps (800, 800 and
+1600 epochs), the one for natural images directly (800 epochs).
+
+"Range" is the range of values that the fixed-point estimators represent
+for their inputs / weights: +-1 / +-2 in the U250 kernel (the default),
++-4 / +-4 with `InputScaleBits=4,WeightFractionBits=15`, both in 18 bits.
+
+Trained on wave data, wave data, MSE x 1e-6 (frames 551-700 / A / B):
+
+| method | MSE | error above the fixed-point SA-LSUN (MSE ratio in dB) |
+|---|---|---|
+| block DCT, 2 fixed coefficients | 417 / 748 / 472 | +19.0 / +17.9 / +18.8 dB |
+| LPPUFB, learned shared angles | 270 / 525 / 318 | +17.1 / +16.4 / +17.1 dB |
+| LSUN, learned angles per position | 298 / 610 / 352 | +17.5 / +17.0 / +17.5 dB |
+| SA-LSUN, floating point | 5.26 / 12.0 / 6.20 | -0.02 / -0.02 / -0.02 dB |
+| SA-LSUN, fixed point (either range) | 5.29 / 12.1 / 6.23 | 0 |
+
+200 test images of BSDS500 (center 300 x 300, the size the LSUN is
+trained for), mean PSNR:
+
+| method | trained on BSDS500 | trained on wave data |
+|---|---|---|
+| block DCT, 2 fixed coefficients | 24.74 dB | 24.74 dB |
+| LPPUFB, learned shared angles | 26.42 dB | 26.41 dB |
+| LSUN, learned angles per position | 26.42 dB (*) | 25.74 dB |
+| SA-LSUN, floating point | 46.88 dB | 40.07 dB |
+| SA-LSUN, fixed point, range +-1 / +-2 (U250 kernel) | 46.09 dB | 39.94 dB |
+| SA-LSUN, fixed point, range +-4 / +-4 | 46.83 dB | 40.06 dB |
+
+(*) No epoch improved the validation loss, so the LSUN keeps its initial
+angles, those of the LPPUFB.
+
+- The LSUN overfits: its training loss keeps falling, but on the held-out
+  wave data it is 0.4-0.7 dB worse than the LPPUFB. The validation frames
+  continue the training simulation, which may be why they do not reveal
+  this in full.
+- The SA-LSUN trained on BSDS500 gives 4.38 / 5.67 / 4.74 on the wave data
+  (range +-1 / +-2; 4.24 / 5.43 / 4.62 with +-4 / +-4), less than the one
+  trained on wave data.
+- Against circular boundaries, the fixed-point SA-LSUN loses 0.7-1.0 dB on
+  the wave data (trained on wave data) and 0.9 dB on BSDS500 (trained on
+  BSDS500, range +-1 / +-2). The training set is smaller as well (134
+  instead of 149 frames, 180 instead of 200 images), so this is not the
+  effect of the boundary alone.
+- With the range of the U250 kernel the estimators trained on BSDS500 lose
+  0.78 dB to fixed point on the BSDS500 images (up to 5.1 dB): estimator
+  inputs of natural images reach 2.2, and three weights exceed 2. With
+  +-4 / +-4 the loss is 0.05 dB (up to 0.12 dB).
+
+The fixed-point values are computed by the model, not measured: the U250
+kernel (hw_d3) has circular boundaries and the range +-1 / +-2, and needs
+a new build for either change.
 
 ## Fixed-point word lengths (simulated)
 
