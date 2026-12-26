@@ -60,6 +60,16 @@ classdef fcn_tvmindex2dTestCase < matlab.unittest.TestCase
             testCase.verifyEqual(lambda{1},zeros(4,4,2),'AbsTol',1e-12)
         end
 
+        function testNearlyVanishingInEveryDirection(testCase)
+            % The small remaining response of a transform with approximate
+            % two vanishing moments is anisotropic, but not a TVM
+            import tansacnet.utility.*
+            f = @(X) testCase.slopeanalyzer(X,4,diag([.1 .01]),1);
+            [w,~,lambda] = fcn_tvmindex2d(f,'InputSize',[16 16],'Stride',[4 4]);
+            testCase.verifyEqual(lambda{1}(:,:,2),.01*ones(4),'AbsTol',1e-6)
+            testCase.verifyLessThanOrEqual(w{1},.01)
+        end
+
         function testRotationAmongAcChannels(testCase)
             % G must not depend on the orthonormal basis of the AC atoms
             import tansacnet.utility.*

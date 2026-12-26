@@ -20,10 +20,12 @@ function [w,phi,lambda,G] = fcn_tvmindex2d(analyzer,varargin)
 %
 %   Output (1 x nLevels cell arrays)
 %     w      : nRows x nCols, index in [0,1],
-%              max(0,1-lambda1)*(lambda2-lambda1)/(lambda1+lambda2).
+%              max(0,1-lambda1)*min(1,lambda2)
+%                 *(lambda2-lambda1)/(lambda1+lambda2).
 %              Close to 1 if the trend vanishes in the direction phi only,
-%              0 for the block DCT and also if the trend vanishes in every
-%              direction (lambda1 = lambda2 = 0, two vanishing moments)
+%              0 for the block DCT, and close to 0 also if the trend
+%              nearly vanishes in every direction (small lambda1 and
+%              lambda2, two vanishing moments)
 %     phi    : nRows x nCols, direction of the gradient of the trend with
 %              the least response in radian, in (-pi/2,pi/2], from the
 %              horizontal axis to the (downward) vertical axis. Not
@@ -121,13 +123,13 @@ for iLv = 1:nLevels
     l2 = (a+d)/2+s;
     ph = atan2(2*b,a-d)/2 + pi/2; % (0,pi]
     ph(ph>pi/2) = ph(ph>pi/2) - pi;
-    % No direction if the response vanishes in every direction
     dr = 2*s./max(l1+l2,eps);
-    dr(l2<1e-6) = 0;
 
     isOut = true(nBlocks);
     isOut(margin+1:end-margin,margin+1:end-margin) = false;
-    w{iLv} = setnan(max(1-l1,0).*dr,isOut);
+    % min(l2,1): the ratio dr has no meaning if the response is small in
+    % every direction
+    w{iLv} = setnan(max(1-l1,0).*min(l2,1).*dr,isOut);
     phi{iLv} = setnan(ph,isOut);
     lambda{iLv} = cat(3,setnan(l1,isOut),setnan(l2,isOut));
     g = cat(3,setnan(a,isOut),setnan(b,isOut),setnan(b,isOut),setnan(d,isOut));
