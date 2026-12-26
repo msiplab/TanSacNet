@@ -28,7 +28,10 @@ function T = evaluate_salsun2d_baselines(options)
 %     'position'; skipped if empty or missing, or if the frames of the
 %     data do not have the block grid it was trained for, e.g. 300 x 300)
 %   - SA-LSUN, floating point, and its fixed-point model of the FPGA
-%     kernel (salsun2d_band_fixed_model, AngleBits)
+%     kernel (salsun2d_band_fixed_model with AngleBits, InputScaleBits and
+%     WeightFractionBits; the defaults 10, 6 and 16 are those of the U250
+%     kernel, InputScaleBits=4 and WeightFractionBits=15 widen the ranges
+%     of the estimator inputs and weights to +-4 for natural images)
 %   The learned LPPUFB and LSUN are left out if their boundary operation
 %   ('Circular' or 'Termination') is not that of the SA-LSUN.
 %
@@ -99,6 +102,8 @@ arguments
     options.Offset (1,1) double = 0.5
     options.TrainingData {mustBeNumeric} = []
     options.AngleBits (1,1) double {mustBeInteger,mustBePositive} = 10
+    options.InputScaleBits (1,1) double {mustBeInteger} = 6
+    options.WeightFractionBits (1,1) double {mustBeInteger} = 16
     options.OutputFile = ''
 end
 here = fileparts(mfilename('fullpath'));
@@ -175,7 +180,8 @@ for t = 1:10:size(uTr,3)
 end
 Pmean = sharedAngles(P,cellfun(@(a) single(angle(a)),acc,'UniformOutput',false));
 Pzero = sharedAngles(P,cellfun(@(a) zeros(size(a,1),1,'single'),acc,'UniformOutput',false));
-[pQ,q] = salsun2d_band_fixed_model(P,AngleBits=options.AngleBits);
+[pQ,q] = salsun2d_band_fixed_model(P,AngleBits=options.AngleBits, ...
+    InputScaleBits=options.InputScaleBits,WeightFractionBits=options.WeightFractionBits);
 
 %% Methods
 methods = {

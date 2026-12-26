@@ -87,6 +87,21 @@ classdef Salsun2dHlsBandTestCase < matlab.unittest.TestCase
             testCase.verifyLessThan(mseQ/mseF,1.01);
         end
 
+        function testFixedPointModelRanges(testCase)
+            % The ranges of the estimator inputs and of the weights: the
+            % defaults saturate at +-1 and +-2, the wider ones at +-4
+            [params,~,~,~] = Salsun2dHlsBandTestCase.testData([64 16]);
+            params.Stages(2).Estimator.Wo(1:3) = [3.5 -3.5 5];
+            v = single([0.25 1.5 -3 5]);
+            lsb = @(range) single(range*2^-17);
+            [pQ,q] = salsun2d_band_fixed_model(params);
+            testCase.verifyEqual(q(v,'input:3'),[0.25 1-lsb(1) -1 1-lsb(1)]);
+            testCase.verifyEqual(pQ.Stages(2).Estimator.Wo(1:3),[2-lsb(2) -2 2-lsb(2)]);
+            [pQ,q] = salsun2d_band_fixed_model(params,InputScaleBits=4,WeightFractionBits=15);
+            testCase.verifyEqual(q(v,'input:3'),[0.25 1.5 -3 4-lsb(4)]);
+            testCase.verifyEqual(pQ.Stages(2).Estimator.Wo(1:3),[3.5 -3.5 4-lsb(4)]);
+        end
+
         function testArrayRowsCoverFeaturesAndHiddenUnits(testCase)
             % The intermediate arrays of the band estimators hold both the
             % features and the hidden units. MATLAB grows arrays on

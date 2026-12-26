@@ -30,6 +30,12 @@ function [paramsQ,q] = salsun2d_band_fixed_model(params,options)
 %   scale 2^s of the state of estimators with layer normalization at their
 %   input (StdScope 'layer'): the hardware reads the state times 2^s in
 %   L.FixSignal and normalizes it (with epsilon times 4^s), tag 'input'.
+%   The default 6 (the U250 kernel) covers states within +-1, chosen for
+%   the wave data; natural images need 4 (+-4), as larger states saturate.
+%
+%   [...] = salsun2d_band_fixed_model(params,WeightFractionBits=f) rounds
+%   the weights to 18 bits with f fraction bits instead of the 16 of
+%   L.FixWeight (+-2); 15 covers weights within +-4.
 %
 % Requirements: MATLAB R2026b
 %
@@ -50,12 +56,13 @@ arguments
     options.AngleCenters (:,1) double {mustBeInteger} = []
     options.OffsetBits (1,1) double {mustBeInteger,mustBePositive} = 18
     options.InputScaleBits (1,1) double {mustBeInteger} = 6
+    options.WeightFractionBits (1,1) double {mustBeInteger} = salsun2d_hls_layout().FixWeight(2)
 end
 if ~isempty(options.AngleCenters)
     assert(numel(options.AngleCenters) == 147,'147 centers (salsun2d_angle_centers)')
 end
 L = salsun2d_hls_layout();
-r = @(W) cast(salsun2d_round_fixed(double(W),L.FixWeight(1),L.FixWeight(2)),'like',W);
+r = @(W) cast(salsun2d_round_fixed(double(W),L.FixWeight(1),options.WeightFractionBits),'like',W);
 paramsQ = params;
 paramsQ.V0.Estimator = roundEstimator(paramsQ.V0.Estimator,r);
 for s = 1:numel(paramsQ.Stages)
