@@ -19,6 +19,13 @@ function export_band_df(outDir,options)
 %   (zeros for b >= n), also in centers.bin. The centers and offsets are
 %   an idea of Shogo Muramatsu.
 %
+%   export_band_df(...,InputScaleBits=s,WeightFractionBits=f) sets the
+%   ranges of the estimator inputs and weights (salsun2d_band_fixed_model)
+%   for band_df.cpp built with EST_IN_SCALE_BITS=s and EST_WGT_I=18-f.
+%
+%   export_band_df(...,Image=x) uses the image x (minus its offset)
+%   instead of a wave frame, also for the centers.
+%
 % Requirements: MATLAB R2026b
 %
 % Copyright (c) 2026, Shogo MURAMATSU
@@ -38,6 +45,9 @@ arguments
     options.AngleBits (1,1) double {mustBeInteger} = 18
     options.OffsetBits (1,1) double {mustBeInteger} = 18
     options.ParamsFile {mustBeTextScalar} = ''
+    options.InputScaleBits (1,1) double {mustBeInteger} = 6
+    options.WeightFractionBits (1,1) double {mustBeInteger} = 16
+    options.Image (:,:) single = []
 end
 here = fileparts(fileparts(mfilename('fullpath')));
 addpath(here,fullfile(here,'..','..'),fullfile(here,'..','salsun'));
@@ -49,7 +59,10 @@ R = load(options.ParamsFile,'params'); P = R.params;
 L = salsun2d_hls_layout();
 
 % Frame: a corner of a wave frame, or a frame of a larger simulation
-if all(options.FrameSize <= 210)
+if ~isempty(options.Image)
+    x = options.Image;
+    xc = x;
+elseif all(options.FrameSize <= 210)
     u = single(salsun2d_wave_data());
     x = u(91:90+options.FrameSize(1),91:90+options.FrameSize(2),12);
     xc = u(91:90+options.FrameSize(1),91:90+options.FrameSize(2),11);   % for the centers
@@ -76,7 +89,7 @@ writeBin(fullfile(outDir,'prm.bin'),prm);
 writeBin(fullfile(outDir,'centers.bin'),ctr);
 
 % Estimator parameters
-[w,b,ln] = pack_est_df(P);
+[w,b,ln] = pack_est_df(P,WeightFractionBits=options.WeightFractionBits);
 writeBin(fullfile(outDir,'wmem.bin'),w.');
 writeBin(fullfile(outDir,'bmem.bin'),b);
 writeBin(fullfile(outDir,'ln.bin'),ln.');
@@ -85,7 +98,8 @@ writeBin(fullfile(outDir,'ln.bin'),ln.');
 % stats.bin and sums.bin are zeros, for the ports of the kernel)
 writeBin(fullfile(outDir,'stats.bin'),zeros(2*L.NEst*16,1));
 writeBin(fullfile(outDir,'sums.bin'),zeros(2*L.NEst*16,1));
-[pQ,q] = salsun2d_band_fixed_model(P,AngleBits=options.AngleBits,AngleCenters=ctr,OffsetBits=options.OffsetBits);
+[pQ,q] = salsun2d_band_fixed_model(P,AngleBits=options.AngleBits,AngleCenters=ctr,OffsetBits=options.OffsetBits, ...
+    InputScaleBits=options.InputScaleBits,WeightFractionBits=options.WeightFractionBits);
 yRef = salsun2d_infer(x,pQ,Quantizer=q,EstimatorTags=true);
 writeBin(fullfile(outDir,'yref.bin'),yRef);
 fprintf('MSE of the fixed-point model %.4g, of the floating-point network %.4g\n', ...

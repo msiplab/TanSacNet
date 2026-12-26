@@ -16,6 +16,10 @@
 //
 // http://msiplab.eng.niigata-u.ac.jp/
 //
+#ifndef EST_WGT_I
+#define EST_WGT_I 2             // as the kernel was built (est_df.h)
+#endif
+
 #include <xrt/xrt_bo.h>
 #include <xrt/xrt_device.h>
 #include <xrt/xrt_kernel.h>
@@ -62,7 +66,7 @@ int main(int argc, char **argv)
     for (size_t i = 0; i < nWords; i++) {
         uint64_t *word = reinterpret_cast<uint64_t *>(words.data() + i * 64);
         for (int p = 0; p < P; p++) {
-            const uint64_t raw = static_cast<uint64_t>(std::llround(w[i * P + p] * 65536.0)) & 0x3FFFFu;
+            const uint64_t raw = static_cast<uint64_t>(std::llround(w[i * P + p] * (double)(1 << (18 - EST_WGT_I)))) & 0x3FFFFu;
             const int bit = 18 * p, idx = bit / 64, off = bit % 64;
             word[idx] |= raw << off;
             if (off + 18 > 64) word[idx + 1] |= raw >> (64 - off);

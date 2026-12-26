@@ -23,7 +23,8 @@ function [y,info] = salsun2d_band_df_u250(u,params,target,options)
 %   the statistics options are not used.
 %   Xclbin gives the path of another xclbin. AngleCenters gives the
 %   centers of the angles for a kernel that stores them as offsets
-%   (QOFS < QBITS; salsun2d_angle_centers).
+%   (QOFS < QBITS; salsun2d_angle_centers). WeightFractionBits (default 16)
+%   is 18 - EST_WGT_I of the kernel (proto/est_df.h).
 %
 % Requirements: MATLAB R2026b, XRT, the xclbin and salsun2d_band_df_mex
 %               (see build_mex_salsun2d)
@@ -53,6 +54,7 @@ arguments
     options.InitPerFrame (1,1) logical = false
     options.AngleCenters (:,1) double = []
     options.Xclbin {mustBeTextScalar} = ""
+    options.WeightFractionBits (1,1) double {mustBeInteger} = 16
 end
 salsun2d_assert_plain(params,'salsun2d_band_df_u250');
 here = fileparts(mfilename('fullpath'));
@@ -82,8 +84,9 @@ if ~isempty(options.AngleCenters)
     assert(numel(options.AngleCenters) == 147,'147 centers (salsun2d_angle_centers)')
     prm = [prm; single(options.AngleCenters)];
 end
-[w,b,ln] = pack_est_df(params);
-W = w.'; LN = single(ln.');
+[w,b,ln] = pack_est_df(params,WeightFractionBits=options.WeightFractionBits);
+W = w.'*2^(options.WeightFractionBits-16);   % the MEX writes them times 2^16
+LN = single(ln.');
 
 setenv('XILINX_XRT','/opt/xilinx/xrt')
 if strcmp(target,'hw')

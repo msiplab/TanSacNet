@@ -106,7 +106,15 @@ constexpr int FIFO = 136;       // rows between tasks (the rows of a group)
 // FC inputs [18 11]: values are rounded to nearest and saturated on
 // assignment, as the MATLAB design rounds them (toX)
 typedef ap_fixed<18, 7, AP_RND, AP_SAT> sig_t;
-typedef ap_fixed<18, 2> wgt_t;  // weights    [18 16]
+#ifndef EST_WGT_I
+#define EST_WGT_I 2             // integer bits of a weight (with the sign): 2: +-2, 3: +-4
+#endif
+#ifndef EST_IN_SCALE_BITS
+#define EST_IN_SCALE_BITS 6     // the state is read times 2^this: 6: +-1, 4: +-4 (that of COEF_I = 3)
+#endif
+static_assert(EST_WGT_I >= 1 && EST_WGT_I <= 5, "integer bits of the weights");
+static_assert(EST_IN_SCALE_BITS >= 2 && EST_IN_SCALE_BITS <= 6, "scale of the state");
+typedef ap_fixed<18, EST_WGT_I> wgt_t;  // weights [18 18-EST_WGT_I] (pack_est_df, WeightFractionBits)
 typedef ap_fixed<48, 21> acc_t; // sums       [48 27]
 typedef ap_fixed<48, 26> sq_t;  // sums of squares [48 22]
 
@@ -117,7 +125,7 @@ typedef ap_fixed<48, 26> sq_t;  // sums of squares [48 22]
 // signal format. The state is read times 2^LN_SCALE_BITS (its values are
 // small for the signal format), with the epsilon of the variance (1e-8)
 // scaled alike, which leaves the normalized state as it is.
-constexpr int LN_SCALE_BITS = 6;
+constexpr int LN_SCALE_BITS = EST_IN_SCALE_BITS;
 constexpr float LN_EPS = 1e-8f * (1 << (2 * LN_SCALE_BITS));
 typedef ap_fixed<18, 3, AP_RND, AP_SAT> lnp_t;
 typedef ap_fixed<24, 8, AP_RND, AP_SAT> lnm_t;

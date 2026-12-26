@@ -123,7 +123,7 @@ SKIP, TANH, SIN) and the mapping of the outputs to angles by an inverse
 trigonometric function are ideas of Shogo Muramatsu. tanh and
 asin(tanh(z)) = 2 atan(tanh(z/2)) are tables of 1025 points
 (`act_table.h`, written by `pack_est_df.m`); the state is read times 2^6
-(`LN_SCALE_BITS`). The statistics ports of the kernel are kept for the
+(`EST_IN_SCALE_BITS`, 6 by default). The statistics ports of the kernel are kept for the
 host but not used.
 
 The residual blocks may be narrower than their input (`EST_NH0`,
@@ -390,6 +390,28 @@ What did not route, or did not synthesize (Vitis 2024.1):
 - Vitis HLS crashed (segmentation fault in the loop flatten cost model)
   with the second overlap and some choices of URAM for the FIFOs, and with
   LUTRAM bindings of the buffers of the rotations or of the AXI ports.
+
+Ranges of the fixed point (`EST_DEFS` of the Makefile and of
+`run_csim_band.tcl`; the defaults are those of the builds above):
+
+- `-DEST_IN_SCALE_BITS=4`: estimator inputs within +-4 instead of +-1, the
+  format of the coefficients (`COEF_I=3`), so they are neither rounded nor
+  saturated. Natural images reach 2.2.
+- `-DEST_WGT_I=3`: weights within +-4 instead of +-2, still 18 bits. The
+  host needs `WeightFractionBits=15` (`salsun2d_band_df_u250`,
+  `pack_est_df`, `export_band_df`).
+- `-DCOEF_WRAP=1`: the DCT and the atom extension wrap on overflow (two's
+  complement) instead of saturating, as the rotations do; an idea of Shogo
+  Muramatsu. Their sums are linear, so an overflow on the way cancels if
+  the result is in range. The estimator inputs and the weights must not
+  wrap: the first go to the squares of the LayerNorm, the second are
+  factors of products.
+
+C simulation with the estimators of `build_fhd3_d.sh`, 80 x 120, angles of
+10 bits, MSE of a bright crop of a BSDS500 test image: 1.191e-4 with the
+defaults (as before these options), 7.05e-5 with +-4 / +-4, the same with
+`COEF_WRAP=1` (floating point 6.95e-5); within 0.6 % of the fixed-point
+model. Neither synthesized nor run on the card yet.
 
 `tb_band_fhd.cpp` and `tb_band_split.cpp` are not yet updated to these
 estimators.

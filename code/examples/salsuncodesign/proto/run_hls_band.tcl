@@ -1,4 +1,4 @@
-# EST_DEFS: estimator options of est_df.h (e.g. "-DEST_NH0=68 -DEST_NH1=36")
+# EST_DEFS: options of est_df.h and band_df.h (e.g. "-DEST_NH0=68 -DEST_NH1=36")
 set est [expr {[info exists ::env(EST_DEFS)] ? $::env(EST_DEFS) : ""}]
 set cfl "-DSZY=$::env(SZY) -DSZX=$::env(SZX) -DBAND=$::env(BAND) -DHALO=$::env(HALO) $est"
 open_project -reset $::env(PRJ)

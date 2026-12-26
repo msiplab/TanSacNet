@@ -57,6 +57,9 @@
 #ifndef COEF_I
 #define COEF_I 3                  // of them integer bits (with the sign)
 #endif
+#ifndef COEF_WRAP
+#define COEF_WRAP 0               // 1: the DCT and the atom extension wrap on overflow (0: saturate)
+#endif
 #ifndef QMEM_DDR
 #define QMEM_DDR 0                // 1: the angles of the band in DDR (the qmem argument), not URAM
 #endif
@@ -120,7 +123,12 @@ constexpr int NSTATS = NEST * NDEC;
 // cosines and sines in [18 16] (one DSP per product)
 typedef ap_fixed<COEF_W, COEF_I> coef_t;
 typedef ap_fixed<COEF_W, COEF_I, AP_RND, AP_WRAP> coef_r_t;    // rounded (rotations keep the norm)
+#if COEF_WRAP
+// two's complement: the sums are linear, and exact if the result is in range
+typedef ap_fixed<COEF_W, COEF_I, AP_RND, AP_WRAP> coef_rs_t;
+#else
 typedef ap_fixed<COEF_W, COEF_I, AP_RND, AP_SAT> coef_rs_t;    // rounded, saturated
+#endif
 typedef ap_fixed<18, 1, AP_RND, AP_SAT> pix_t;
 typedef ap_fixed<18, 2, AP_RND, AP_SAT> cs_t;
 typedef ap_fixed<18, 1, AP_RND, AP_SAT> cvh_t;                 // the DCT matrix (|Cvh| < 1/2)

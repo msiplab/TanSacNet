@@ -1,4 +1,4 @@
-function [w,b,ln,T] = pack_est_df(params)
+function [w,b,ln,T] = pack_est_df(params,options)
 %PACK_EST_DF Parameters of the dataflow estimator (est_df.h layout)
 %
 %   [w,b,ln] = pack_est_df(params) returns the parameters of the five
@@ -11,6 +11,10 @@ function [w,b,ln,T] = pack_est_df(params)
 %   normalization. [...,T] = pack_est_df(params) also returns the tables
 %   of est_df.cpp, T.Tanh and T.Gd (and writes act_table.h next to this
 %   file).
+%
+%   [...] = pack_est_df(params,WeightFractionBits=f) rounds the weights to
+%   f fraction bits, for a kernel built with EST_WGT_I = 18 - f (default:
+%   L.FixWeight, 16; 15 for weights within +-4).
 %
 % Requirements: MATLAB R2026b
 %
@@ -25,8 +29,12 @@ function [w,b,ln,T] = pack_est_df(params)
 %
 % http://msiplab.eng.niigata-u.ac.jp/
 %
+arguments
+    params (1,1) struct
+    options.WeightFractionBits (1,1) double {mustBeInteger} = salsun2d_hls_layout().FixWeight(2)
+end
 L = salsun2d_hls_layout();
-[pQ,~] = salsun2d_band_fixed_model(params);
+[pQ,~] = salsun2d_band_fixed_model(params,WeightFractionBits=options.WeightFractionBits);
 ests = [params.V0.Estimator, params.Stages.Estimator];
 estsQ = [pQ.V0.Estimator, pQ.Stages.Estimator];
 nEst = numel(ests); nRes = numel(ests(1).ResBlocks); Pw = 24;   % est_df.h PH
