@@ -411,7 +411,22 @@ C simulation with the estimators of `build_fhd3_d.sh`, 80 x 120, angles of
 10 bits, MSE of a bright crop of a BSDS500 test image: 1.191e-4 with the
 defaults (as before these options), 7.05e-5 with +-4 / +-4, the same with
 `COEF_WRAP=1` (floating point 6.95e-5); within 0.6 % of the fixed-point
-model. Neither synthesized nor run on the card yet.
+model.
+
+Synthesis of one unit with the options of `build_fhd3_d.sh` for 300 MHz
+(logic synthesis by Vivado 2024.1, before placement and routing):
+
+| ranges | LUT | FF | DSP | RAMB18 | URAM | longest path |
+|---|---|---|---|---|---|---|
+| defaults | 115,063 | 133,084 | 1,883 | 830 | 56 | 2.801 ns |
+| +-4 / +-4 | 114,880 | 132,997 | 1,883 | 830 | 56 | 2.801 ns |
+| +-4 / +-4, `COEF_WRAP=1` | 113,268 | 131,664 | 1,883 | 830 | 56 | 2.801 ns |
+
+The wider ranges cost nothing, and the wrapping saves 1.4 % of the LUT and
+1.0 % of the FF, in the DCT, the IDCT and the atom extension. The longest
+path is in the FC layers of the estimator in all three. The defaults meet
+300 MHz here too but ran at 288 MHz after routing, so the clock of the
+other two is known only after a build. Neither has been run on the card.
 
 `tb_band_fhd.cpp` and `tb_band_split.cpp` are not yet updated to these
 estimators.
