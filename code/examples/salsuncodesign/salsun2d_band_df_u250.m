@@ -25,6 +25,9 @@ function [y,info] = salsun2d_band_df_u250(u,params,target,options)
 %   centers of the angles for a kernel that stores them as offsets
 %   (QOFS < QBITS; salsun2d_angle_centers). WeightFractionBits (default 16)
 %   is 18 - EST_WGT_I of the kernel (proto/est_df.h).
+%   BoundaryOperation='Termination' is for a kernel built with
+%   TERMINATION=1 (proto/band_df.h) and parameters trained with it; the
+%   default 'Circular' for the other kernels. The xclbin is not checked.
 %
 % Requirements: MATLAB R2026b, XRT, the xclbin and salsun2d_band_df_mex
 %               (see build_mex_salsun2d)
@@ -55,8 +58,12 @@ arguments
     options.AngleCenters (:,1) double = []
     options.Xclbin {mustBeTextScalar} = ""
     options.WeightFractionBits (1,1) double {mustBeInteger} = 16
+    options.BoundaryOperation {mustBeMember(options.BoundaryOperation,{'Circular','Termination'})} = 'Circular'
 end
-salsun2d_assert_plain(params,'salsun2d_band_df_u250');
+salsun2d_assert_plain(params,'salsun2d_band_df_u250',options.BoundaryOperation);
+if strcmp(options.BoundaryOperation,'Termination')
+    assert(isempty(options.AngleCenters),'Termination needs whole angles (QOFS = QBITS)')
+end
 here = fileparts(mfilename('fullpath'));
 if exist('pack_est_df','file') ~= 2, addpath(fullfile(here,'proto')); end
 buildDir = fullfile(here,'proto','build',target);

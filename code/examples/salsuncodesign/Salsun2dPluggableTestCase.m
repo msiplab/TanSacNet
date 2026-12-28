@@ -249,6 +249,26 @@ classdef Salsun2dPluggableTestCase < matlab.unittest.TestCase
             salsun2d_assert_plain(paramsP,'test');         % no error
         end
 
+        function testTerminationKernelParams(testCase)
+
+            % The parameters that the U250 kernel with TERMINATION=1 takes
+            rng(8)
+            params = salsun2d_extract_params(salsun2d_create_test_network([32 32],[],BoundaryOperation='Termination'));
+            paramsC = salsun2d_extract_params(salsun2d_create_test_network([32 32],[]));
+            paramsD = params;
+            paramsD.Stages(2).Termination = 'Left';
+            u = zeros(32,32,'single');
+
+            % Evaluation
+            salsun2d_assert_plain(params,'test','Termination');    % no error
+            testCase.verifyError(@() salsun2d_assert_plain(paramsC,'test','Termination'),'salsun2d:unsupported');
+            testCase.verifyError(@() salsun2d_assert_plain(paramsD,'test','Termination'),'salsun2d:unsupported');
+            testCase.verifyError(@() salsun2d_band_df_u250(u,params),'salsun2d:unsupported');
+            testCase.verifyError(@() salsun2d_band_df_u250(u,paramsC,BoundaryOperation='Termination'),'salsun2d:unsupported');
+            testCase.verifyError(@() salsun2d_band_df_u250(u,params,BoundaryOperation='Termination'), ...
+                'salsun2d_band_df_u250:noXclbin');         % accepted, but there is no kernel of this size
+        end
+
     end
 
 end

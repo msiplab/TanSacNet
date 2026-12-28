@@ -406,7 +406,27 @@ sig_t toState(coef_t v)
     f.range(17, 0) = t.range(17, 0);
     return f;
 }
-void gather(const half_t YL[NBLK], const half_t YH[NBLK], int s, bool synth, hls::stream<row_t> &features, hls::stream<blk_t> &blocks)
+// Boundary termination: whether the block of column c and row r of the band
+// is one that stage s terminates (salsun2d_extract_params: 'Right' in stage
+// 1, 'Down' in stage 3); rTop and rBot are the rows of the band that are
+// the first and the last of the frame (SUBROWS or more if it does not hold
+// them)
+bool terminated(int s, int c, int r, int rTop)
+{
+#pragma HLS INLINE
+    return (s == 1 && c == 0) || (s == 3 && r == rTop);
+}
+static_assert(SHIFT[0][1] == 1 && SHIFT[2][0] == 1, "terminated follows SHIFT");
+// Whether the neighbor (dv, dh), 0 to 2 each, of the block of column c and
+// row r is zero for the estimator: beyond the frame, or terminated
+bool zeroState(int s, int c, int r, int dv, int dh, int rTop, int rBot)
+{
+#pragma HLS INLINE
+    const bool beyond = (dh == 0 && c == 0) || (dh == 2 && c == NCOLS - 1) || (dv == 0 && r == rTop) || (dv == 2 && r == rBot);
+    return beyond || terminated(s, c - 1 + dh, r - 1 + dv, rTop);
+}
+void gather(const half_t YL[NBLK], const half_t YH[NBLK], int s, bool synth, int rTop, int rBot,
+            hls::stream<row_t> &features, hls::stream<blk_t> &blocks)
 {
     if (synth) {            // the synthesis takes the blocks only (no estimator)
     all_blocks:
@@ -425,6 +445,9 @@ first_neighbor:
     for (int b = 0; b < NB; b++) {
 #pragma HLS PIPELINE II = 1
         nb[b] = ld(YL, YH, (NCOLS - 1) * SUBROWS + wrap(b - 1, SUBROWS));
+        if (TERMINATION) {                     // beyond the first column
+            for (int i = 0; i < NDEC; i++) nb[b].v[i] = 0;
+        }
     }
     // One loop over the groups and their neighbors (iv, ih), ih fastest, one
     // feature row per cycle: the blocks of the next neighbor are read one
@@ -444,7 +467,11 @@ neighbors:
             const int dv = next ? 0 : iv, dh = next ? 0 : ih;
             if (cn < NCOLS) {
                 const blk_t y = ld(YL, YH, wrap(cn - 1 + dh, NCOLS) * SUBROWS + wrap(gn * NB + j - 1 + dv, SUBROWS));
-                nx[j] = y;
+                blk_t yz = y;
+                if (TERMINATION && zeroState(s, cn, gn * NB + j, dv, dh, rTop, rBot)) {
+                    for (int i = 0; i < NDEC; i++) yz.v[i] = 0;
+                }
+                nx[j] = yz;
                 if (n == 3) blocks.write(y);   // the own block j
             }
         }
@@ -552,7 +579,8 @@ rotations:
 // The angles of stage s from the estimator, one row of the NB blocks of a
 // group per cycle, put together NQR rows to a word: the words of a group
 // (in the order of qmem) go to qmem for the synthesis and to the rotation.
-// In the synthesis the words of the stage are read from qmem
+// In the synthesis the words of the stage are read from qmem. The angles
+// of terminated blocks are zero (their rotation leaves the sign flips, -I)
 #if QMEM_DDR
 // in DDR: one burst of the words of a stage, instead of a burst per group
 // that waited for its write response
@@ -560,7 +588,7 @@ rotations:
 #else
 #define QMEM_PARAM qword_t qmem[NQMEM]
 #endif
-void collectAngles(hls::stream<arow_t> &angles, const float prm[NPRM], int s, bool synth,
+void collectAngles(hls::stream<arow_t> &angles, const float prm[NPRM], int s, bool synth, int rTop,
                    QMEM_PARAM, hls::stream<qword_t> &qwords)
 {
     if (synth) {
@@ -589,7 +617,14 @@ void collectAngles(hls::stream<arow_t> &angles, const float prm[NPRM], int s, bo
     qmem.write_request(qgAddr(s, 0), NCOLS * NG * nw);
 #endif
 groups:
-    for (int grp = 0; grp < NCOLS * NG; grp++) {
+    for (int grp = 0, tc = 0, tg = 0; grp < NCOLS * NG; grp++) {
+        bool zero[NB];                    // the terminated blocks of the group (column tc, group tg of it)
+#pragma HLS ARRAY_PARTITION variable = zero type = complete
+        for (int b = 0; b < NB; b++) {
+#pragma HLS UNROLL
+            zero[b] = TERMINATION && terminated(s, tc, tg * NB + b, rTop);
+        }
+        if (tg == NG - 1) { tg = 0; tc++; } else { tg++; }
         // The rows go in at the top of a word and down one place per
         // row, so that a word is complete after its last place (the
         // leading zero angles of W: the first word, the first places
@@ -606,7 +641,7 @@ groups:
             const int k = w * NQR + i - NQPAD;
             const qctr_t ck = ctr[toW ? 0 : 1][k];
             ap_uint<NQB * NB> row;
-            for (int b = 0; b < NB; b++) row.range(NQB * b + NQB - 1, NQB * b) = encodeAngle(toAngle(z.v[b]), ck);
+            for (int b = 0; b < NB; b++) row.range(NQB * b + NQB - 1, NQB * b) = zero[b] ? ap_uint<NQB>(0) : encodeAngle(toAngle(z.v[b]), ck);
             acc = (acc >> (NQB * NB)) | (ap_uint<NQB * NB * NQR>(row) << (NQB * NB * (NQR - 1)));
             if (i == NQR - 1) {
                 qg[(toW ? 0 : NQ5) + w] = acc;
@@ -760,7 +795,7 @@ tiles:
 // a memory)
 void stage(const half_t YinL[NBLK], const half_t YinH[NBLK], half_t YoutL[NBLK], half_t YoutH[NBLK], const float prm[NPRM], const float prm2[NPRM],
            const wraw_t *wmem, const braw_t *bmem, const float *lnmem,
-           QMEM_PARAM, int s, bool synth, bool load)
+           QMEM_PARAM, int s, bool synth, bool load, int rTop, int rBot)
 {
 #pragma HLS DATAFLOW
     hls::stream<row_t, FIFO> features;
@@ -771,9 +806,9 @@ void stage(const half_t YinL[NBLK], const half_t YinH[NBLK], half_t YoutL[NBLK],
     // the blocks of the groups that the estimator holds, of two columns,
     // and of those that arrive during the rotations of a tile
     hls::stream<blk_t, (2 * NG + 48) * NB> blocks;
-    gather(YinL, YinH, s, synth, features, blocks);
+    gather(YinL, YinH, s, synth, rTop, rBot, features, blocks);
     est_engine(features, angles, wmem, bmem, lnmem, s, synth ? 0 : NCOLS * NG, load);
-    collectAngles(angles, prm2, s, synth, qmem, qwords);
+    collectAngles(angles, prm2, s, synth, rTop, qmem, qwords);
     rotate(qwords, blocks, prm, s, synth, YoutL, YoutH);
 }
 
@@ -848,6 +883,10 @@ bands:
         idctAndDct(src, dst, prmL, prmL2, BL, BH, AL, AH, rPrev, r0, k > first_band, !last);
         rPrev = r0;
         if (last) break;
+        // the rows of the band with halo that are the first and the last of
+        // the frame (SUBROWS or more: not in the band; boundary termination)
+        const int rowT = TERMINATION ? wrap(HALO - r0, NROWS) : 0;
+        const int rowB = TERMINATION ? wrap(rowT - 1, NROWS) : 0;
         // The stages of the analysis (0 to NSTAGES), then of the synthesis
         // (NSTAGES to 0), all from A to B with the same rotation units,
         // after the atom extension from B to A (but before the first; a
@@ -863,7 +902,7 @@ bands:
                 sv = SYNSHIFT[s][0]; sh = SYNSHIFT[s][1]; target = SYNTARGET[s];
             }
             if (it > 0) atomExtension(BL, BH, AL, AH, sv, sh, target);
-            stage(AL, AH, BL, BH, prmL, prmL2, wmem, bmem, lnmem, qmem, s, synth, load);
+            stage(AL, AH, BL, BH, prmL, prmL2, wmem, bmem, lnmem, qmem, s, synth, load, rowT, rowB);
             load = false;
         }
     }

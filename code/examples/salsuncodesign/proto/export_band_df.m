@@ -23,6 +23,10 @@ function export_band_df(outDir,options)
 %   ranges of the estimator inputs and weights (salsun2d_band_fixed_model)
 %   for band_df.cpp built with EST_IN_SCALE_BITS=s and EST_WGT_I=18-f.
 %
+%   With parameters trained with boundary termination (BoundaryOperation
+%   'Termination') the model terminates too: band_df.cpp then needs
+%   TERMINATION=1.
+%
 %   export_band_df(...,Image=x) uses the image x (minus its offset)
 %   instead of a wave frame, also for the centers.
 %
@@ -56,6 +60,10 @@ if isempty(options.ParamsFile)
     options.ParamsFile = fullfile(here,'results','c_tanh_asin_800ep_seed0.mat');
 end
 R = load(options.ParamsFile,'params'); P = R.params;
+if isfield(P,'BoundaryOperation') && strcmp(P.BoundaryOperation,'Termination')
+    salsun2d_assert_plain(P,'export_band_df','Termination')
+    assert(options.OffsetBits >= options.AngleBits,'Termination needs whole angles (QOFS = QBITS)')
+end
 L = salsun2d_hls_layout();
 
 % Frame: a corner of a wave frame, or a frame of a larger simulation

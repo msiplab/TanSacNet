@@ -428,5 +428,34 @@ path is in the FC layers of the estimator in all three. The defaults meet
 300 MHz here too but ran at 288 MHz after routing, so the clock of the
 other two is known only after a build. Neither has been run on the card.
 
+Boundary termination (`-DTERMINATION=1`; circular by default): the atom
+extension stays circular, and the estimator reads zeros for the neighbors
+beyond the frame and for the blocks that received the coefficients of the
+opposite boundary (the first column in stage 1, the first row in stage 3),
+whose angles are zero, as `salsun2d_infer` computes it for parameters
+trained with `BoundaryOperation='Termination'`. It needs such parameters
+(`salsun2d_band_df_u250(...,BoundaryOperation='Termination')`; checked in
+`export_band_df` too) and whole angles (`QOFS` = `QBITS`).
+
+C simulation, 160 x 120 in bands of 6 rows, a bright crop of a BSDS500 test
+image and a wave frame, MSE of the kernel and its ratio to the fixed-point
+model:
+
+| boundary, ranges | natural, 10 bits | wave, 10 bits | natural, 18 bits | wave, 18 bits |
+|---|---|---|---|---|
+| circular, defaults | 2.432e-5 (0.997) | 1.048e-6 (1.003) | 2.400e-5 (1.000) | 1.038e-6 (1.005) |
+| termination, defaults | 2.551e-5 (0.998) | 1.488e-6 (1.003) | 2.513e-5 (1.000) | 1.474e-6 (1.002) |
+| termination, +-4 / +-4, `COEF_WRAP=1` | 1.953e-5 (1.003) | 1.488e-6 (1.003) | 1.919e-5 (1.000) | 1.474e-6 (1.002) |
+
+(parameters trained with each boundary; bits of the angles). The circular
+results equal those of the source before this option. With 18 bits the
+test bench reports a failure for all of them, also for the source before:
+its limit of 1e-4 per sample is below their largest differences (2.4e-4 to
+5.8e-4). By the HLS for the size of `build_fhd3_d.sh`, termination with
++-4 / +-4 and `COEF_WRAP=1` takes 240 k LUT and 225 k FF per unit
+(defaults: 240 k and 229 k), the same DSP, block RAM and URAM, the same
+cycles within 0.001 % and all loops at the same intervals. Not run on the
+card yet.
+
 `tb_band_fhd.cpp` and `tb_band_split.cpp` are not yet updated to these
 estimators.

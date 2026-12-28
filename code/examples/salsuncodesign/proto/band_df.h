@@ -60,6 +60,9 @@
 #ifndef COEF_WRAP
 #define COEF_WRAP 0               // 1: the DCT and the atom extension wrap on overflow (0: saturate)
 #endif
+#ifndef TERMINATION
+#define TERMINATION 0             // 1: boundary termination (0: circular boundary)
+#endif
 #ifndef QMEM_DDR
 #define QMEM_DDR 0                // 1: the angles of the band in DDR (the qmem argument), not URAM
 #endif
@@ -77,6 +80,15 @@ constexpr int NBLK = NCOLS * SUBROWS;                // blocks of a band (column
 constexpr int NLANE = ROT_L;                          // columns rotated at a time (a rotation unit each)
 static_assert(SUBROWS % NB == 0, "the band rows with halo must be a multiple of NB");
 static_assert(HALO > 0 || BAND == NROWS, "a band without halo must be the whole frame height");
+// Boundary termination (TERMINATION = 1, 'Termination' of
+// fcn_createsalsunlgraph2d, as salsun2d_infer computes it): the atom
+// extension stays circular, but the blocks that received the coefficients
+// of the opposite boundary in stage 1 (the first column of the frame) and
+// in stage 3 (the first row) have zero angles, that is the rotation -I,
+// and are zero for the estimator, as the neighbors beyond the frame are in
+// every stage
+static_assert(!TERMINATION || SUBROWS <= NROWS, "a row of the frame comes once in a band with halo");
+static_assert(!TERMINATION || QOFS == QBITS, "the zero angles need whole angles, not offsets");
 
 // Angles per block: stage 0 (W and U, 28 each), stages 1..3 (28), stage 4 (7)
 constexpr int NROT = PA * (PA - 1) / 2;               // 28
