@@ -128,7 +128,9 @@ are those of the earlier code bit by bit (four trained networks), and the
 extracted parameters only gain the fields `BoundaryOperation`, `Padding` and
 `Termination`. The fast MEX inference, the HLS versions, the band designs and
 the U250 kernels support only circular boundaries and the default estimator,
-and refuse other parameters (`salsun2d_assert_plain`). The GPU inference
+and refuse other parameters (`salsun2d_assert_plain`), except the dataflow
+kernel of `proto/` built with `TERMINATION=1`, which takes `'Termination'`
+(`salsun2d_band_df_u250(...,BoundaryOperation='Termination')`). The GPU inference
 (`salsun2d_infer_fast` with a `gpuArray`, i.e. `salsun2d_infer_gpu`) also
 takes `'Termination'` with estimators that use no statistics of the frame
 (`StandardizationScope` `'layer'` or `'none'`); `salsun2d_infer_fast` on the
@@ -700,7 +702,8 @@ data above: on wave data the better weights depend on the data.
 
 ### With boundary termination, and with an LSUN
 
-The results above are for circular boundaries, those of the U250 kernel.
+The results above are for circular boundaries, the default of the U250
+kernel.
 Here the LPPUFB, the LSUN and the SA-LSUN are trained again with
 `BoundaryOperation='Termination'`, under the same conditions: the same
 training images, and the parameters of the epoch with the smallest loss
@@ -713,7 +716,7 @@ for wave data is trained by distillation in three steps (800, 800 and
 1600 epochs), the one for natural images directly (800 epochs).
 
 "Range" is the range of values that the fixed-point estimators represent
-for their inputs / weights: +-1 / +-2 in the U250 kernel (the default),
+for their inputs / weights: +-1 / +-2 by default (also in the U250 kernel),
 +-4 / +-4 with `InputScaleBits=4,WeightFractionBits=15`, both in 18 bits.
 
 Trained on wave data, wave data, MSE x 1e-6 (frames 551-700 / A / B):
@@ -735,7 +738,7 @@ trained for), mean PSNR:
 | LPPUFB, learned shared angles | 26.42 dB | 26.41 dB |
 | LSUN, learned angles per position | 26.42 dB (*) | 25.74 dB |
 | SA-LSUN, floating point | 46.88 dB | 40.07 dB |
-| SA-LSUN, fixed point, range +-1 / +-2 (U250 kernel) | 46.09 dB | 39.94 dB |
+| SA-LSUN, fixed point, range +-1 / +-2 (default) | 46.09 dB | 39.94 dB |
 | SA-LSUN, fixed point, range +-4 / +-4 | 46.83 dB | 40.06 dB |
 
 (*) No epoch improved the validation loss, so the LSUN keeps its initial
@@ -753,14 +756,16 @@ angles, those of the LPPUFB.
   BSDS500, range +-1 / +-2). The training set is smaller as well (134
   instead of 149 frames, 180 instead of 200 images), so this is not the
   effect of the boundary alone.
-- With the range of the U250 kernel the estimators trained on BSDS500 lose
+- With the default range the estimators trained on BSDS500 lose
   0.78 dB to fixed point on the BSDS500 images (up to 5.1 dB): estimator
   inputs of natural images reach 2.2, and three weights exceed 2. With
   +-4 / +-4 the loss is 0.05 dB (up to 0.12 dB).
 
-The fixed-point values are computed by the model, not measured: the U250
-kernel (hw_d3) has circular boundaries and the range +-1 / +-2, and needs
-a new build for either change.
+The fixed-point values of these tables are computed by the model, not
+measured. The U250 kernel with boundary termination and the range +-4 / +-4
+(`proto/build_fhd3_t.sh`, 300 MHz) was run on the card with the SA-LSUNs
+of this section on Full HD frames: 0.0284 s per frame (35.2 fps), with an
+MSE within 0.2 % of the fixed-point model on average (`proto/README.md`).
 
 ## Fixed-point word lengths (simulated)
 

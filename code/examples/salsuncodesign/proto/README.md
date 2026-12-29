@@ -425,8 +425,8 @@ Synthesis of one unit with the options of `build_fhd3_d.sh` for 300 MHz
 The wider ranges cost nothing, and the wrapping saves 1.4 % of the LUT and
 1.0 % of the FF, in the DCT, the IDCT and the atom extension. The longest
 path is in the FC layers of the estimator in all three. The defaults meet
-300 MHz here too but ran at 288 MHz after routing, so the clock of the
-other two is known only after a build. Neither has been run on the card.
+300 MHz here too but ran at 288 MHz after routing. The last row was built
+together with boundary termination (`build_fhd3_t.sh`, below).
 
 Boundary termination (`-DTERMINATION=1`; circular by default): the atom
 extension stays circular, and the estimator reads zeros for the neighbors
@@ -454,8 +454,46 @@ its limit of 1e-4 per sample is below their largest differences (2.4e-4 to
 5.8e-4). By the HLS for the size of `build_fhd3_d.sh`, termination with
 +-4 / +-4 and `COEF_WRAP=1` takes 240 k LUT and 225 k FF per unit
 (defaults: 240 k and 229 k), the same DSP, block RAM and URAM, the same
-cycles within 0.001 % and all loops at the same intervals. Not run on the
-card yet.
+cycles within 0.001 % and all loops at the same intervals.
+
+`build_fhd3_t.sh` is `build_fhd3_d.sh` with `-DTERMINATION=1`,
+`-DEST_IN_SCALE_BITS=4`, `-DEST_WGT_I=3` and `-DCOEF_WRAP=1`, the build for
+the parameters trained with boundary termination. It meets the timing at
+300 MHz (three units, 18.5 h for the linking):
+
+| build | clock | slack at 300 MHz | LUT | FF | BRAM | URAM | DSP |
+|---|---|---|---|---|---|---|---|
+| `build_fhd3_d.sh` | 288 MHz | -0.138 ns | 289,573 | 396,061 | 1,245 | 168 | 5,649 |
+| `build_fhd3_t.sh` | 300 MHz | +0.018 ns | 286,881 | 393,512 | 1,245 | 168 | 5,649 |
+
+(three units together, without the platform; BRAM in blocks of 36 kbit).
+Whether the clock comes from the changes or from the variation between
+runs of the placement and routing was not examined; the slack is small.
+
+On the card, Full HD, 60 s of continuous operation (three runs, the same
+time per frame in all):
+
+| build | per frame and unit | per frame, with MATLAB | power under load | idle | energy per frame |
+|---|---|---|---|---|---|
+| `build_fhd3_d.sh` | 85.5 ms | 0.0307 s | 69.3 W | 48.5 W | 2.13 J |
+| `build_fhd3_t.sh` | 81.5 ms | 0.0284 s (35.2 fps) | 66.1-66.8 W | 45.5-46.6 W | 1.88-1.90 J |
+
+The two builds ran on different machines and cards (same model and shell),
+so all but the time per unit also contain the differences of these. MSE of
+the output of `build_fhd3_t.sh` against the models computed by
+`salsun2d_infer` (the Full HD frames of `../README.md`, "Comparison with block DCT and an
+LPPUFB with shared angles"):
+
+| trained on | data | card | card / fixed-point model | loss to floating point |
+|---|---|---|---|---|
+| wave | 3 wave frames | 3.928e-6 | 1.0004 | 0.015 dB |
+| wave | 6 natural images | 1.993e-5 | 1.0001 | 0.014 dB |
+| BSDS500 | 3 wave frames | 4.207e-6 | 1.0012 | 0.006 dB |
+| BSDS500 | 6 natural images | 3.477e-6 | 1.0016 | 0.084 dB |
+
+Within 16 pixels of the frame edges the ratio to the fixed-point model is
+0.9995 to 1.0094. The largest difference of a sample from that model is
+0.002 to 0.020, as for `build_fhd3_d.sh`.
 
 `tb_band_fhd.cpp` and `tb_band_split.cpp` are not yet updated to these
 estimators.
