@@ -766,6 +766,9 @@ measured. The U250 kernel with boundary termination and the range +-4 / +-4
 (`proto/build_fhd3_t.sh`, 300 MHz) was run on the card with the SA-LSUNs
 of this section on Full HD frames: 0.0284 s per frame (35.2 fps), with an
 MSE within 0.2 % of the fixed-point model on average (`proto/README.md`).
+Processing the bands as the lines arrive (`proto/host_stream.cpp`, the same
+kernel, simulated arrival at 30 frames/s) shortens the time from the first
+line of a frame to its last output from 120.9 to 49.6 ms.
 
 ## Fixed-point word lengths (simulated)
 

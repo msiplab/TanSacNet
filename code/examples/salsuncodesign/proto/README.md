@@ -495,5 +495,44 @@ Within 16 pixels of the frame edges the ratio to the fixed-point model is
 0.9995 to 1.0094. The largest difference of a sample from that model is
 0.002 to 0.020, as for `build_fhd3_d.sh`.
 
+### Processing the bands as the lines arrive
+
+With boundary termination the output of a band does not depend on the
+opposite edge of the frame, so a band can start as soon as its rows and the
+7 rows below have arrived. `host_stream.cpp` (XRT, no MATLAB) does this with
+the same xclbin of `build_fhd3_t.sh`: one band per kernel call, on the three
+units in turn, with two sets of frame buffers per unit. The arrival of the
+lines is simulated (evenly spaced, without blanking); there is no camera.
+
+```
+export_band_stream(outDir,u,params,yref)       % MATLAB: frames, parameters, expected output
+g++ -O3 -march=native -std=c++17 -I/opt/xilinx/xrt/include host_stream.cpp \
+    -o host_stream -L/opt/xilinx/xrt/lib -lxrt_coreutil -luuid -pthread
+./host_stream <xclbin> <outDir> band 30 900    # mode, frames/s of the arrival, frames
+```
+
+On the card, Full HD at 30 frames/s, from the start of the arrival of a
+frame until the output is in the memory of the host (with the transfers and
+the reordering of the pixels; median over 300 frames, 900 for `band`):
+
+| mode | first output | last output | throughput without waiting for the lines |
+|---|---|---|---|
+| `whole`: after the frame has arrived, a frame per unit | 120.9 ms | 120.9 ms | 36.7 fps |
+| `split`: after the frame has arrived, its bands on the three units | 49.0 ms | 73.8 ms | not measured |
+| `band`: each band when its rows have arrived | 21.3 ms | 49.6 ms | 35.0 fps |
+
+In the mode `band` a line comes out at most 22.5 ms after it arrived, and
+the delay did not grow over 900 frames (last output after at most 50.2 ms).
+A call takes 12.3 ms per band, against 81.5 ms for the seven bands of a
+frame in one call, hence the lower throughput. The times do not include
+reading a camera, converting its pixels or a display.
+
+The atom extension still reads rows of the opposite edge, to which the
+program writes zeros. The output is the same for every repetition of an
+input, but not identical to that of whole frames: it differs in the first 3
+and the last block row at most, by up to 1.5e-3 (natural images) and 1.5e-5
+(wave), and the MSE by less than 0.002 %. The rounding of (a + b) / 2 in the
+atom extension is the likely cause; this was not examined further.
+
 `tb_band_fhd.cpp` and `tb_band_split.cpp` are not yet updated to these
 estimators.
