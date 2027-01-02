@@ -536,3 +536,83 @@ atom extension is the likely cause; this was not examined further.
 
 `tb_band_fhd.cpp` and `tb_band_split.cpp` are not yet updated to these
 estimators.
+
+## Kernel that flows through the frame (`flow_top.cpp`)
+
+The band kernel computes the stages one after another over a band and
+keeps its coefficients and angles in the meantime. With boundary
+termination no block needs the opposite edge of the frame, so the stages
+can follow one another down the frame instead, a few block rows apart, and
+only those rows are kept. `flow_top.cpp` does this:
+
+- The frame is split side by side into one part per unit, each with the 7
+  block columns on both sides that its output depends on: for Full HD
+  (480 block columns) the columns 0-161, 162-317 and 318-479, from
+  memories of 170 columns. The frame is line by line on both sides of the
+  kernel; nothing is transposed.
+- The memory of a unit grows with the width of its part, not with the
+  height of the frame.
+- All stages share one estimator (`est_fl.cpp`, the layers of `est_df.cpp`)
+  and one rotation unit, group by group. The rotated blocks return to the
+  input of the next stage, so the tasks form a cycle. A group starts only
+  if its blocks are there and all results under way fit into the streams
+  behind it, so the cycle cannot block itself.
+- The atom extension keeps the coefficients that would cross the frame at
+  the boundary. The output differs from that of `band_df.cpp` by the
+  rounding there: in at most 2.1 % of the pixels of a Full HD frame, by up
+  to 3.3e-3, and the MSE to the input by at most 0.002 % (6 natural and 3
+  wave frames). `flow_ref.cpp` computes the same from the whole frame at once
+  (`LOCAL_EXT=1` in `band_df.h`, off by default) and is the reference for
+  all comparisons below.
+
+The time follows from the cycles: 14,904 per block row of 170 columns in
+the RTL simulation (14,892 by design), 4.07 million for a Full HD frame, so
+13.6 ms or 74 fps at 300 MHz; 60 fps need 244 MHz.
+
+Build (`build_flow3.sh`, three units, the estimators and number formats of
+`build_fhd3_t.sh`), three units together without the platform:
+
+| build | clock | slack at 300 MHz | LUT | FF | BRAM | URAM | DSP |
+|---|---|---|---|---|---|---|---|
+| `build_fhd3_t.sh` | 300 MHz | +0.018 ns | 286,881 | 393,512 | 1,245 | 168 | 5,649 |
+| `build_flow3.sh` | 300 MHz | +0.012 ns | 313,509 | 414,530 | 858 | 42 | 5,583 |
+
+On the card, Full HD (`host_flow.cpp`, XRT, no MATLAB), 300 frames without
+waiting between them:
+
+| data | per frame | throughput | kernel, per frame and unit |
+|---|---|---|---|
+| 6 natural images, repeated | 13.49 ms | 74.1 fps | 13.41-13.44 ms |
+| 3 wave frames, repeated | 13.51 ms | 74.0 fps | 13.42-13.47 ms |
+
+(kernel: medians of the three units). `build_fhd3_t.sh` reached 35.2 fps
+with MATLAB and 36.7 fps with `host_stream.cpp`, on another card of the
+same model. The transfers, 2 to 5 ms
+per frame and direction, overlap the kernel. All pixels of these and the
+other frames run (909 in all) equal the reference bit by bit, and nothing
+was written outside the parts.
+
+With frames arriving at 60 fps the units kept up over 300 frames. The
+output was in the memory of the host 21.4 ms after the last line of the
+frame had arrived (median; at most 23.5 ms). The host starts a frame only
+when all its lines are there, so the time in which a frame arrives
+(16.7 ms) adds to this; starting with the first lines would need a kernel
+that waits for lines, which is not implemented. The power was not measured.
+
+```
+export_band_stream(outDir,u,params)            % MATLAB: frames and parameters
+./csim_flow.sh <outDir> 1080 1920 170 "0,162,0 162,318,155 318,480,310"
+                                               # the reference yref.bin; C simulation of the first frame
+./build_flow3.sh                               # about 13 h, build/hw_b3/flow.xclbin
+g++ -O3 -march=native -std=c++17 -I/opt/xilinx/xrt/include host_flow.cpp \
+    -o host_flow -L/opt/xilinx/xrt/lib -lxrt_coreutil -luuid -pthread
+./host_flow build/hw_b3/flow.xclbin <outDir> 0 300 170 3 0:162:0 162:318:155 318:480:310
+```
+
+Other checks, all equal to the reference: the RTL simulation
+(`run_hls_flow.sh`) of four small frames or parts of them, and of six with
+random pauses in the models of the memories; the hardware emulation of
+three units with `host_flow.cpp` (120 x 160, two frames). The RTL
+simulation must run without the deadlock detection, and the emulation
+prints its messages: it takes the cycle of the tasks for a deadlock, but
+all runs completed. Software emulation does not work for this kernel.

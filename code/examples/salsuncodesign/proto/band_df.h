@@ -63,6 +63,9 @@
 #ifndef TERMINATION
 #define TERMINATION 0             // 1: boundary termination (0: circular boundary)
 #endif
+#ifndef LOCAL_EXT
+#define LOCAL_EXT 0               // 1: no coefficient crosses the frame in the atom extension (whole frame as one band,
+#endif                            // TERMINATION=1), as in flow_top.cpp; the reference of flow_ref.cpp
 #ifndef QMEM_DDR
 #define QMEM_DDR 0                // 1: the angles of the band in DDR (the qmem argument), not URAM
 #endif

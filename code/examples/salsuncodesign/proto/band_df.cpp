@@ -358,8 +358,13 @@ coef_t halfOf(sum2_t v)
     h.range(COEF_W + 1, 0) = v.range(COEF_W + 1, 0);
     return coef_rs_t(h);
 }
-void atomExtension(const half_t YinL[NBLK], const half_t YinH[NBLK], half_t YoutL[NBLK], half_t YoutH[NBLK], int sv, int sh, int target)
+void atomExtension(const half_t YinL[NBLK], const half_t YinH[NBLK], half_t YoutL[NBLK], half_t YoutH[NBLK], int sv, int sh, int target,
+                   bool leaves)
 {
+#if LOCAL_EXT
+    // the coefficients that would cross the frame stay here until the next extension brings them back
+    static ap_fixed<COEF_W + 1, COEF_I + 1> keep[NCOLS + SUBROWS][PS];
+#endif
 columns:
     for (int c = 0; c < NCOLS; c++) {
         const int cs = wrap(c - sh, NCOLS);
@@ -370,6 +375,9 @@ columns:
             const blk_t y = ld(YinL, YinH, c * SUBROWS + r);
             const blk_t z = ld(YinL, YinH, cs * SUBROWS + rs);
             blk_t o;
+#if LOCAL_EXT
+            const bool cross = (c - sh < 0 || c - sh >= NCOLS || r - sv < 0 || r - sv >= SUBROWS) && target != 0;
+#endif
             for (int j = 0; j < PS; j++) {
                 ap_fixed<COEF_W + 1, COEF_I + 1> ys, yd;
                 if (target == 1) {
@@ -379,6 +387,12 @@ columns:
                     ys = z.v[j] + z.v[PS + j];
                     yd = y.v[j] - y.v[PS + j];
                 }
+#if LOCAL_EXT
+                if (cross) {
+                    ap_fixed<COEF_W + 1, COEF_I + 1> &m = (target == 1) ? yd : ys, &kp = keep[sh != 0 ? NCOLS + r : c][j];
+                    if (leaves) { kp = m; m = 0; } else m = kp;
+                }
+#endif
                 o.v[j] = halfOf(ys + yd);
                 o.v[PS + j] = halfOf(ys - yd);
             }
@@ -901,7 +915,7 @@ bands:
             } else if (synth && s < NSTAGES) {
                 sv = SYNSHIFT[s][0]; sh = SYNSHIFT[s][1]; target = SYNTARGET[s];
             }
-            if (it > 0) atomExtension(BL, BH, AL, AH, sv, sh, target);
+            if (it > 0) atomExtension(BL, BH, AL, AH, sv, sh, target, target == (synth ? 2 : 1));
             stage(AL, AH, BL, BH, prmL, prmL2, wmem, bmem, lnmem, qmem, s, synth, load, rowT, rowB);
             load = false;
         }

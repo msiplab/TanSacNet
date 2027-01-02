@@ -769,6 +769,9 @@ MSE within 0.2 % of the fixed-point model on average (`proto/README.md`).
 Processing the bands as the lines arrive (`proto/host_stream.cpp`, the same
 kernel, simulated arrival at 30 frames/s) shortens the time from the first
 line of a frame to its last output from 120.9 to 49.6 ms.
+A second kernel (`proto/flow_top.cpp`), which goes through the frame from
+top to bottom instead of band by band, takes 13.5 ms per frame (74 fps) on
+another U250 card, with a quarter of the URAM and two thirds of the block RAM.
 
 ## Fixed-point word lengths (simulated)
 
